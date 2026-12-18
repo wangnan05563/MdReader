@@ -42,3 +42,9 @@ temp/
 test-results/
 playwright-report/
 screenshots/
+.cache/
+
+# 本地评审与回归探针产物
+review-*/
+*.review.js
+*.review.png

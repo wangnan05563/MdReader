@@ -11,7 +11,9 @@
       try {
         var raw = localStorage.getItem('mdreader.settings');
         var saved = raw ? JSON.parse(raw) : {};
-        var theme = saved.theme || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        var theme = saved && saved.theme;
+        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        if (['light', 'dark', 'sepia'].indexOf(theme) === -1) theme = prefersDark ? 'dark' : 'light';
         document.documentElement.setAttribute('data-theme', theme);
       } catch (e) { /* ignore */ }
     })();
@@ -38,10 +40,10 @@
         <span class="dirty-dot" id="dirtyDot" title="草稿待保存" hidden></span>
       </div>
 
-      <div class="mode-switch" role="tablist" aria-label="视图模式">
-        <button class="mode-btn active" type="button" role="tab" aria-selected="true" data-mode="read" title="阅读模式 (Alt + 1)">阅读</button>
-        <button class="mode-btn" type="button" role="tab" aria-selected="false" data-mode="split" title="分屏模式 (Alt + 2)">分屏</button>
-        <button class="mode-btn" type="button" role="tab" aria-selected="false" data-mode="edit" title="编辑模式 (Alt + 3)">编辑</button>
+      <div class="mode-switch" role="group" aria-label="视图模式">
+        <button class="mode-btn active" type="button" aria-pressed="true" data-mode="read" title="阅读模式 (Alt + 1)">阅读</button>
+        <button class="mode-btn" type="button" aria-pressed="false" data-mode="split" title="分屏模式 (Alt + 2)">分屏</button>
+        <button class="mode-btn" type="button" aria-pressed="false" data-mode="edit" title="编辑模式 (Alt + 3)">编辑</button>
       </div>
 
       <div class="bar-right">
@@ -51,7 +53,7 @@
         <button class="icon-btn" id="btnSearch" type="button" title="文内搜索 (Ctrl + F 或 /)" aria-label="文内搜索">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         </button>
-        <button class="icon-btn" id="btnFocus" type="button" title="专注模式 (F)" aria-label="专注模式">
+        <button class="icon-btn" id="btnFocus" type="button" title="专注模式 (F)" aria-label="专注模式" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
         </button>
         <div class="menu-wrap">
@@ -70,10 +72,10 @@
         <button class="icon-btn" id="btnTheme" type="button" title="切换浅色 / 深色主题" aria-label="切换主题">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <button class="icon-btn" id="btnSettings" type="button" title="阅读设置" aria-label="阅读设置">
+        <button class="icon-btn" id="btnSettings" type="button" title="阅读设置" aria-label="阅读设置" aria-haspopup="dialog" aria-expanded="false" aria-controls="settingsPanel">
           <span class="aa-icon" aria-hidden="true">Aa</span>
         </button>
-        <button class="icon-btn" id="btnShortcuts" type="button" title="快捷键 (?)" aria-label="快捷键">
+        <button class="icon-btn" id="btnShortcuts" type="button" title="快捷键 (?)" aria-label="快捷键" aria-haspopup="dialog" aria-controls="shortcutsModal">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.8 2.8 0 0 1 5.5.9c0 1.8-2.7 2.2-2.7 4"/><line x1="12" y1="17.2" x2="12" y2="17.3"/></svg>
         </button>
       </div>
@@ -131,7 +133,7 @@
           </div>
         </section>
 
-        <div class="pane-resizer" id="paneResizer" title="拖动调整分屏比例" aria-hidden="true"></div>
+        <div class="pane-resizer" id="paneResizer" role="separator" aria-orientation="vertical" aria-label="调整编辑与预览宽度" aria-valuemin="28" aria-valuemax="72" aria-valuenow="46" tabindex="0" title="拖动或按左右方向键调整分屏比例（双击恢复默认）"></div>
 
         <!-- 阅读面板 -->
         <section class="pane preview-pane" id="previewPane" aria-label="阅读视图">
@@ -162,7 +164,7 @@
     <!-- 底部状态栏 -->
     <footer class="status-bar">
       <div class="status-left">
-        <span id="statusStats">0 字 · 0 行 · 约 1 分钟</span>
+        <span id="statusStats">0 字 · 0 行 · 约 0 分钟</span>
         <span class="status-sep cursor-sep">·</span>
         <span id="statusCursor">行 1，列 1</span>
       </div>
@@ -178,9 +180,9 @@
 
   <!-- ===== 阅读设置抽屉 ===== -->
   <div class="settings-backdrop" id="settingsBackdrop"></div>
-  <aside class="settings-panel" id="settingsPanel" aria-label="阅读设置" aria-hidden="true">
+  <aside class="settings-panel" id="settingsPanel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" aria-hidden="true" inert>
     <div class="settings-head">
-      <h2>阅读设置</h2>
+      <h2 id="settingsTitle">阅读设置</h2>
       <button class="icon-btn sm" id="settingsClose" type="button" title="关闭" aria-label="关闭设置">
         <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
@@ -239,16 +241,25 @@
         </button>
       </div>
       <div class="shortcut-list">
-        <div class="shortcut-row"><span>打开本地文件</span><span><kbd>Ctrl</kbd> + <kbd>O</kbd></span></div>
-        <div class="shortcut-row"><span>文内搜索</span><span><kbd>Ctrl</kbd> + <kbd>F</kbd> 或 <kbd>/</kbd></span></div>
-        <div class="shortcut-row"><span>阅读 / 编辑模式切换</span><span><kbd>Ctrl</kbd> + <kbd>E</kbd></span></div>
-        <div class="shortcut-row"><span>阅读 / 分屏 / 编辑</span><span><kbd>Alt</kbd> + <kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></span></div>
-        <div class="shortcut-row"><span>下载 Markdown</span><span><kbd>Ctrl</kbd> + <kbd>S</kbd></span></div>
-        <div class="shortcut-row"><span>切换侧栏</span><span><kbd>Ctrl</kbd> + <kbd>\</kbd></span></div>
-        <div class="shortcut-row"><span>专注模式</span><span><kbd>F</kbd></span></div>
-        <div class="shortcut-row"><span>编辑：加粗 / 斜体 / 链接</span><span><kbd>Ctrl</kbd> + <kbd>B</kbd> / <kbd>I</kbd> / <kbd>K</kbd></span></div>
-        <div class="shortcut-row"><span>快捷键面板</span><span><kbd>?</kbd></span></div>
-        <div class="shortcut-row"><span>关闭弹层 / 搜索</span><span><kbd>Esc</kbd></span></div>
+        <div class="shortcut-group" role="group" aria-labelledby="shortcutGroupRead">
+          <h3 class="shortcut-group-title" id="shortcutGroupRead">阅读</h3>
+          <div class="shortcut-row"><span>文内搜索</span><span><kbd>Ctrl</kbd> + <kbd>F</kbd> 或 <kbd>/</kbd></span></div>
+          <div class="shortcut-row"><span>阅读 ↔ 分屏切换</span><span><kbd>Ctrl</kbd> + <kbd>E</kbd></span></div>
+          <div class="shortcut-row"><span>阅读 / 分屏 / 编辑</span><span><kbd>Alt</kbd> + <kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></span></div>
+          <div class="shortcut-row"><span>切换侧栏</span><span><kbd>Ctrl</kbd> + <kbd>\</kbd></span></div>
+          <div class="shortcut-row"><span>专注模式</span><span><kbd>F</kbd></span></div>
+          <div class="shortcut-row"><span>快捷键面板</span><span><kbd>?</kbd></span></div>
+          <div class="shortcut-row"><span>关闭弹层 / 搜索</span><span><kbd>Esc</kbd></span></div>
+        </div>
+        <div class="shortcut-group" role="group" aria-labelledby="shortcutGroupEdit">
+          <h3 class="shortcut-group-title" id="shortcutGroupEdit">编辑</h3>
+          <div class="shortcut-row"><span>加粗 / 斜体 / 链接（编辑区内）</span><span><kbd>Ctrl</kbd> + <kbd>B</kbd> / <kbd>I</kbd> / <kbd>K</kbd></span></div>
+        </div>
+        <div class="shortcut-group" role="group" aria-labelledby="shortcutGroupFile">
+          <h3 class="shortcut-group-title" id="shortcutGroupFile">文件</h3>
+          <div class="shortcut-row"><span>打开本地文件</span><span><kbd>Ctrl</kbd> + <kbd>O</kbd></span></div>
+          <div class="shortcut-row"><span>下载 Markdown</span><span><kbd>Ctrl</kbd> + <kbd>S</kbd></span></div>
+        </div>
       </div>
     </div>
   </div>
@@ -276,9 +287,9 @@ MdReader 把阅读体验放在第一位：干净的排版、自动生成的大�
 ## 为什么选择 MdReader
 
 - **快**：纯本地渲染，零第三方依赖，打开文档即刻可读
-- **净**：阅读优先的界面，侧栏与工具栏都可以收起
+- **净**：阅读优先的界面，侧栏与编辑工具栏都可收起，专注当前内容
 - **美**：浅色 / 深色 / 护眼三套主题，中西文排版专门调校
-- **轻**：不注册、不上传、不联网，所有内容只留在你的电脑上
+- **轻**：不注册、不上传、无统计脚本，文档内容只在本机处理
 
 > [!TIP]
 > 按 `Ctrl + O` 打开本地 `.md` 文件，或直接把文件拖进窗口。
@@ -296,7 +307,7 @@ MdReader 把阅读体验放在第一位：干净的排版、自动生成的大�
 | 大纲导航 | 自动提取标题，点击跳转并随滚动高亮 | — |
 | 文内搜索 | 高亮全部匹配并逐个定位 | `Ctrl + F` 或 `/` |
 | 阅读进度 | 顶部进度条与状态栏百分比，自动记忆上次位置 | — |
-| 专注模式 | 一键收起侧栏，专注当前内容 | `F` |
+| 专注模式 | 收起侧栏与编辑工具栏，专注当前内容 | `F` |
 
 ## 编辑与实时预览
 
@@ -318,13 +329,15 @@ console.log(`提取到 ${headings.length} 个标题`);
 | --- | --- |
 | `Ctrl + O` | 打开本地文件 |
 | `Ctrl + F` | 文内搜索 |
-| `Ctrl + E` | 阅读 / 编辑模式切换 |
+| `Ctrl + E` | 阅读 ↔ 分屏切换 |
 | `Ctrl + S` | 下载 Markdown |
 | `Alt + 1 / 2 / 3` | 阅读 / 分屏 / 编辑 |
 | `?` | 打开快捷键面板 |
 
 > [!NOTE]
-> 当前文档与你的修改会自动保存在浏览器本地草稿中（localStorage），刷新页面后可以继续阅读或编辑。
+> 内置示例文档的修改会在停止输入后自动保存到浏览器本地草稿（localStorage），刷新页面后可以继续阅读或编辑；你打开的本地文件只在当前页面内存中读取，不会写回磁盘，也不会写入草稿，刷新后需重新打开。
+>
+> 应用自身不发起任何网络请求；如果文档中包含远程图片或外部链接，会由浏览器按需加载，或由你点击后打开。
   </script>
 
   <script type="text/markdown" data-sample-id="longform" data-sample-name="为什么「本地优先」的写作工具正在回归">
@@ -528,7 +541,7 @@ function debounce(fn, wait = 50) {
 
 ## 转义与原始 HTML
 
-原始 HTML 不会被执行，而是按文本安全展示：`<script>alert('xss')</script>`。
+原始 HTML 不会被执行，而是按文本安全展示：`<b>粗体标签</b>`、`<script>alert('xss')` 或 `<img src=x onerror=alert(1)>` 都只会原样显示为文字。
 
 [^1]: 脚注支持多行内容，会自动汇总到文档末尾。
   </script>

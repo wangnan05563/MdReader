@@ -50,10 +50,15 @@
     return !!ch && /[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303F]/.test(ch);
   }
 
-  /** 链接协议白名单：阻止 javascript: / vbscript: 等危险协议 */
+  /** 链接协议白名单：阻止 javascript: / vbscript:、协议相对 //host 与反斜杠等混淆写法 */
   function sanitizeUrl(raw, allowDataImage) {
-    const url = String(raw == null ? '' : raw).trim();
+    let url = String(raw == null ? '' : raw).trim();
     if (!url) return '';
+    // 去除 ASCII 控制字符，避免 "java\tscript:" 一类混淆
+    url = url.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+    if (!url) return '';
+    if (url.indexOf('\\') !== -1) return '';
+    if (url.slice(0, 2) === '//') return '';
     if (allowDataImage && /^data:image\//i.test(url)) return url;
     if (/^(https?:|mailto:|tel:)/i.test(url)) return url;
     if (/^(#|\/|\.{1,2}\/)/.test(url)) return url;
@@ -301,10 +306,17 @@
     return String(md || '')
       .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/`([^`]*)`/g, '$1')
-      .replace(/[*_~`]/g, '')
+      .replace(/`+([^`]*)`+/g, '$1')
+      .replace(/(\*\*\*|___)(?=\S)([\s\S]*?\S)\1/g, '$2')
+      .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+      .replace(/\*(?=\S)([^*\n]*?\S)\*/g, '$1')
+      .replace(/(^|[^\w])_(?=\S)([^_\n]*?\S)_(?![\w])/g, '$1$2')
+      .replace(/~~(?=\S)([^~\n]*?\S)~~/g, '$1')
+      .replace(/==(?=\S)([^=\n]*?\S)==/g, '$1')
       .replace(/<[^>]+>/g, '')
       .replace(/\[\^([^\]]+)\]/g, '')
+      .replace(/[*~`]/g, '')
+      .replace(/\s+/g, ' ')
       .trim();
   }
 
@@ -335,7 +347,7 @@
       const safe = sanitizeUrl(url, true);
       if (!safe) return put(escapeHtml(alt));
       const t = title ? ' title="' + escapeAttr(title) + '"' : '';
-      return put('<img src="' + escapeAttr(safe) + '" alt="' + escapeAttr(alt) + '"' + t + ' loading="lazy">');
+      return put('<img src="' + escapeAttr(safe) + '" alt="' + escapeAttr(alt) + '"' + t + ' loading="lazy" decoding="async" referrerpolicy="no-referrer">');
     });
 
     // 4) 链接（内部文字递归解析）
@@ -673,11 +685,25 @@
     const text = String(src == null ? '' : src).replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
     const rawLines = text.split('\n');
 
-    // 提取脚注定义 [^id]: 内容
+    // 提取脚注定义 [^id]: 内容（跳过围栏代码块内部，避免吞掉代码示例）
     const fnDefs = new Map();
     const lines = [];
+    let openFence = null;
     for (let i = 0; i < rawLines.length; i++) {
-      const m = /^\[\^([^\]\s]+)\]:[ \t]*(.*)$/.exec(rawLines[i]);
+      const line = rawLines[i];
+      if (openFence) {
+        lines.push(line);
+        const closeRe = new RegExp('^ {0,3}' + openFence.ch + '{' + openFence.len + ',}[ \\t]*$');
+        if (closeRe.test(line)) openFence = null;
+        continue;
+      }
+      const fm = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      if (fm) {
+        openFence = { ch: fm[1].charAt(0), len: fm[1].length };
+        lines.push(line);
+        continue;
+      }
+      const m = /^\[\^([^\]\s]+)\]:[ \t]*(.*)$/.exec(line);
       if (m) {
         let body = m[2];
         let j = i + 1;
@@ -688,7 +714,7 @@
         fnDefs.set(m[1], body);
         i = j - 1;
       } else {
-        lines.push(rawLines[i]);
+        lines.push(line);
       }
     }
 
@@ -854,6 +880,7 @@
     search: { open: false, query: '', matches: [], index: -1 },
     renderTimer: 0,
     draftTimer: 0,
+    draftTargetId: null,
     posTimer: 0
   };
 
@@ -944,7 +971,7 @@
     return {
       words: cjk + latin,
       lines: text ? text.split('\n').length : 0,
-      minutes: Math.max(1, Math.round(cjk / 400 + latin / 220))
+      minutes: (cjk + latin) === 0 ? 0 : Math.max(1, Math.round(cjk / 400 + latin / 220))
     };
   }
 
@@ -1066,14 +1093,22 @@
   }
 
   function gotoHeading(id) {
-    if (state.mode === 'edit') setMode('split');
-    const el = document.getElementById(id);
-    if (!el) return;
-    const top = el.getBoundingClientRect().top - els.previewScroll.getBoundingClientRect().top
-      + els.previewScroll.scrollTop - 12;
-    els.previewScroll.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
-    state.activeHeadingId = id;
-    setActiveToc(id);
+    const jump = () => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const top = el.getBoundingClientRect().top - els.previewScroll.getBoundingClientRect().top
+        + els.previewScroll.scrollTop - 12;
+      els.previewScroll.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+      state.activeHeadingId = id;
+      setActiveToc(id);
+    };
+    if (state.mode === 'edit') {
+      setMode('split');
+      // setMode 会在下一帧按编辑器滚动位置同步预览；延后两帧再跳转，避免目标位置被同步覆盖
+      requestAnimationFrame(() => requestAnimationFrame(jump));
+    } else {
+      jump();
+    }
   }
 
   /* ---------- 阅读 / 编辑分屏滚动同步（双向，防抖锁避免循环触发） ---------- */
@@ -1090,14 +1125,26 @@
   /* ======================================================================
    * 7. 文档管理
    * ==================================================================== */
+  function cleanupLegacyLocalDrafts() {
+    try {
+      const keys = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && k.indexOf(DRAFT_PREFIX + 'local-') === 0) keys.push(k);
+      }
+      keys.forEach((k) => safeRemove(k));
+    } catch (e) { /* ignore */ }
+  }
+
   function buildDocs() {
     state.docs = [];
+    cleanupLegacyLocalDrafts();
     $$('script[type="text/markdown"][data-sample-id]').forEach((node) => {
       const id = node.dataset.sampleId;
       const name = node.dataset.sampleName || id;
       const original = node.textContent.replace(/^\r?\n/, '').replace(/\s+$/, '') + '\n';
       const draft = safeGet(draftKey(id));
-      const content = (draft !== null && draft.trim() !== '') ? draft : original;
+      const content = draft !== null ? draft : original;
       state.docs.push({ id: id, name: name, kind: 'sample', badge: '示例', original: original, content: content });
     });
     const stressOriginal = buildStressSample();
@@ -1108,7 +1155,7 @@
       kind: 'sample',
       badge: '示例',
       original: stressOriginal,
-      content: (stressDraft !== null && stressDraft.trim() !== '') ? stressDraft : stressOriginal
+      content: stressDraft !== null ? stressDraft : stressOriginal
     });
   }
 
@@ -1121,6 +1168,7 @@
     state.docs.forEach((doc) => {
       const row = document.createElement('div');
       row.className = 'doc-row' + (doc.id === state.currentId ? ' active' : '');
+      row.setAttribute('role', 'listitem');
 
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1161,7 +1209,10 @@
   function activateDoc(id) {
     const doc = state.docs.find((d) => d.id === id);
     if (!doc) return;
-    if (state.currentId) saveCurrentPosition();
+    if (state.currentId) {
+      flushDraftSave();
+      saveCurrentPosition();
+    }
 
     state.currentId = id;
     state.activeHeadingId = '';
@@ -1182,7 +1233,7 @@
     updateScrollState();
     safeSet(LAST_DOC_KEY, id);
 
-    if (doc.kind === 'local') els.statusSave.textContent = '本地文件';
+    if (doc.kind === 'local') els.statusSave.textContent = '本地文件 · 仅在内存中';
     else els.statusSave.textContent = docIsModified(doc) ? '已恢复本地草稿' : '就绪';
 
     const saved = parseFloat(safeGet(POS_PREFIX + id) || '0');
@@ -1199,10 +1250,12 @@
     const doc = state.docs.find((d) => d.id === id);
     if (!doc || doc.kind !== 'sample') return;
     doc.content = doc.original;
+    if (state.draftTargetId === id) cancelDraftSave();
     safeRemove(draftKey(id));
     safeRemove(POS_PREFIX + id);
     if (state.currentId === id) {
       els.editor.value = doc.content;
+      els.editor.scrollTop = 0;
       state.dirty = false;
       updateDirty();
       els.statusSave.textContent = '已恢复示例原文';
@@ -1223,11 +1276,14 @@
       return;
     }
     let lastId = null;
+    let emptyCount = 0;
+    let failedCount = 0;
     for (let i = 0; i < accepted.length; i++) {
       const file = accepted[i];
       try {
         let text = await file.text();
         text = text.replace(/^\uFEFF/, '');
+        if (!text.trim()) emptyCount++;
         const existing = state.docs.find((d) => d.kind === 'local' && d.name === file.name);
         if (existing) {
           existing.content = text;
@@ -1238,12 +1294,16 @@
           lastId = id;
         }
       } catch (err) {
+        failedCount++;
         toast('读取失败：' + file.name);
       }
     }
     if (lastId) {
       activateDoc(lastId);
       toast(accepted.length > 1 ? '已打开 ' + accepted.length + ' 个文件' : '已打开 ' + state.docs.find((d) => d.id === lastId).name);
+      if (emptyCount) toast('有 ' + emptyCount + ' 个文件内容为空');
+    } else if (failedCount && !emptyCount) {
+      toast('没有可打开的文件');
     }
   }
 
@@ -1258,22 +1318,58 @@
     els.statusCursor.textContent = '行 ' + lines.length + '，列 ' + (lines[lines.length - 1].length + 1);
   }
 
-  function scheduleDraftSave() {
-    els.statusSave.textContent = '正在保存草稿…';
-    clearTimeout(state.draftTimer);
-    state.draftTimer = setTimeout(saveDraft, 400);
-  }
-
-  function saveDraft() {
-    const doc = currentDoc();
-    if (!doc) return;
-    safeSet(draftKey(doc.id), doc.content);
+  function formatClock() {
     const now = new Date();
     const pad = (n) => String(n).padStart(2, '0');
-    els.statusSave.textContent = '已自动保存 ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
-    state.dirty = false;
-    updateDirty();
-    if (doc.kind === 'sample') renderDocList();
+    return pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
+  }
+
+  /** 仅内置示例文档写 localStorage 草稿；本地文件只在内存中编辑，不写入草稿 */
+  function scheduleDraftSave() {
+    const doc = currentDoc();
+    if (!doc) return;
+    if (doc.kind !== 'sample') {
+      els.statusSave.textContent = '本地文件 · 修改仅在内存中';
+      return;
+    }
+    els.statusSave.textContent = '正在保存草稿…';
+    clearTimeout(state.draftTimer);
+    state.draftTargetId = doc.id;
+    state.draftTimer = setTimeout(() => {
+      state.draftTimer = 0;
+      const target = state.docs.find((d) => d.id === state.draftTargetId);
+      state.draftTargetId = null;
+      if (target) persistDraft(target);
+    }, 400);
+  }
+
+  function persistDraft(doc) {
+    if (!doc || doc.kind !== 'sample') return;
+    safeSet(draftKey(doc.id), doc.content);
+    if (doc.id === state.currentId) {
+      els.statusSave.textContent = '已自动保存 ' + formatClock();
+      state.dirty = false;
+      updateDirty();
+      renderDocList();
+    }
+  }
+
+  /** 切换文档、页面隐藏或卸载前立即冲刷待保存草稿，避免防抖竞态丢失 */
+  function flushDraftSave() {
+    if (!state.draftTimer) return;
+    clearTimeout(state.draftTimer);
+    state.draftTimer = 0;
+    const target = state.docs.find((d) => d.id === state.draftTargetId);
+    state.draftTargetId = null;
+    if (target) persistDraft(target);
+  }
+
+  function cancelDraftSave() {
+    if (state.draftTimer) {
+      clearTimeout(state.draftTimer);
+      state.draftTimer = 0;
+    }
+    state.draftTargetId = null;
   }
 
   /** 替换编辑器当前选区（优先使用 execCommand 以保留浏览器原生撤销栈） */
@@ -1408,7 +1504,23 @@
   }
 
   function insertHr() {
-    insertBlock('---', 3, 3);
+    const ta = els.editor;
+    const value = ta.value;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const before = value.slice(0, start);
+    const after = value.slice(end);
+    // 分割线前必须是空行，否则紧跟段落的 --- 会被 Markdown 解析为 Setext 标题
+    let lead;
+    if (!before || before.slice(-2) === '\n\n') lead = '';
+    else if (before.charAt(before.length - 1) === '\n') lead = '\n';
+    else lead = '\n\n';
+    // 分割线后同样与后续文本隔开
+    let trail;
+    if (!after || after.slice(0, 2) === '\n\n') trail = '';
+    else if (after.charAt(0) === '\n') trail = '\n';
+    else trail = '\n\n';
+    editSelection(lead + '---' + trail, lead.length + 3, lead.length + 3);
   }
 
   function formatCurrentDocument() {
@@ -1475,7 +1587,10 @@
       updateSearchCount();
       return;
     }
-    const qLower = q.toLowerCase();
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let queryRe = null;
+    try { queryRe = new RegExp(escaped, 'gi'); } catch (e) { queryRe = null; }
+    if (!queryRe) { state.search.index = -1; updateSearchCount(); return; }
     const walker = document.createTreeWalker(els.preview, NodeFilter.SHOW_TEXT, {
       acceptNode: function (node) {
         if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
@@ -1490,20 +1605,23 @@
     const marks = [];
     nodes.forEach((node) => {
       const text = node.nodeValue;
-      const lower = text.toLowerCase();
       let pos = 0;
-      let idx;
       let found = false;
       const frag = document.createDocumentFragment();
-      while ((idx = lower.indexOf(qLower, pos)) !== -1) {
+      queryRe.lastIndex = 0;
+      let m;
+      while ((m = queryRe.exec(text)) !== null) {
+        const idx = m.index;
+        const matched = m[0];
+        if (!matched.length) { queryRe.lastIndex++; continue; }
         found = true;
         if (idx > pos) frag.appendChild(document.createTextNode(text.slice(pos, idx)));
         const mark = document.createElement('mark');
         mark.className = 'search-hit';
-        mark.textContent = text.slice(idx, idx + q.length);
+        mark.textContent = matched;
         frag.appendChild(mark);
         marks.push(mark);
-        pos = idx + q.length;
+        pos = idx + matched.length;
       }
       if (found) {
         if (pos < text.length) frag.appendChild(document.createTextNode(text.slice(pos)));
@@ -1539,7 +1657,8 @@
   }
 
   function openSearch() {
-    if (state.mode === 'edit') setMode('split');
+    const fromEdit = state.mode === 'edit';
+    if (fromEdit) setMode('split');
     state.search.open = true;
     els.searchBar.hidden = false;
     els.btnSearch.classList.add('active');
@@ -1547,7 +1666,9 @@
     els.searchInput.select();
     if (els.searchInput.value) {
       state.search.query = els.searchInput.value;
-      renderPreview({ searchScroll: true, searchIndex: 0 });
+      const rerun = () => renderPreview({ searchScroll: true, searchIndex: 0 });
+      if (fromEdit) requestAnimationFrame(() => requestAnimationFrame(rerun));
+      else rerun();
     }
   }
 
@@ -1601,9 +1722,18 @@
     root.style.setProperty('--reader-width', s.width + 'px');
     root.style.setProperty('--reader-line-height', String(s.lineHeight));
     els.main.style.setProperty('--split-ratio', String(s.splitRatio));
+    updateResizerAria();
 
-    $$('[data-theme-opt]', els.settingsPanel).forEach((b) => b.classList.toggle('active', b.dataset.themeOpt === s.theme));
-    $$('[data-font-opt]', els.settingsPanel).forEach((b) => b.classList.toggle('active', b.dataset.fontOpt === s.font));
+    $$('[data-theme-opt]', els.settingsPanel).forEach((b) => {
+      const on = b.dataset.themeOpt === s.theme;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    $$('[data-font-opt]', els.settingsPanel).forEach((b) => {
+      const on = b.dataset.fontOpt === s.font;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
     els.fontSizeRange.value = String(s.fontSize);
     els.fontSizeValue.textContent = s.fontSize + ' px';
     els.contentWidthRange.value = String(s.width);
@@ -1621,18 +1751,59 @@
     applySettings();
   }
 
+  let focusBeforeSettings = null;
+  function setInert(el, on) {
+    if (!el) return;
+    if (on) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  }
+
+  function getFocusable(container) {
+    if (!container) return [];
+    return $$('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])', container)
+      .filter((el) => !el.disabled && !el.hidden && el.getAttribute('aria-hidden') !== 'true' && el.offsetParent !== null);
+  }
+
+  function trapTabKey(e, container) {
+    if (e.key !== 'Tab' || !container) return false;
+    const items = getFocusable(container);
+    if (!items.length) { e.preventDefault(); return true; }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey) {
+      if (active === first || !container.contains(active)) { e.preventDefault(); last.focus(); }
+    } else if (active === last || !container.contains(active)) {
+      e.preventDefault(); first.focus();
+    }
+    return true;
+  }
+
   function openSettings() {
+    focusBeforeSettings = document.activeElement;
+    setInert(els.settingsPanel, false);
     els.settingsPanel.classList.add('open');
     els.settingsPanel.setAttribute('aria-hidden', 'false');
     els.settingsBackdrop.classList.add('open');
     els.btnSettings.classList.add('active');
+    els.btnSettings.setAttribute('aria-expanded', 'true');
+    closeExportMenu();
+    els.settingsClose.focus();
   }
 
   function closeSettings() {
+    const wasOpen = els.settingsPanel.classList.contains('open');
     els.settingsPanel.classList.remove('open');
     els.settingsPanel.setAttribute('aria-hidden', 'true');
+    setInert(els.settingsPanel, true);
     els.settingsBackdrop.classList.remove('open');
     els.btnSettings.classList.remove('active');
+    els.btnSettings.setAttribute('aria-expanded', 'false');
+    if (wasOpen) {
+      const back = (focusBeforeSettings && document.contains(focusBeforeSettings)) ? focusBeforeSettings : els.btnSettings;
+      try { back.focus(); } catch (e) { /* ignore */ }
+      focusBeforeSettings = null;
+    }
   }
 
   /* ======================================================================
@@ -1717,6 +1888,9 @@
     '.task-item{position:relative}.task-item>input{position:absolute;left:-1.3em;top:.42em}',
     '.footnotes{margin-top:2.6em;padding-top:.9em;border-top:1px solid #e6e8ec;font-size:.88em;color:#545d68}',
     '.footnotes hr{display:none}',
+    '.fn-ref{font-size:.78em;line-height:0;vertical-align:super}',
+    '.fn-ref a{text-decoration:none;border-bottom:0}',
+    '.fn-back{margin-left:.35em;text-decoration:none;border-bottom:0}',
     '.md-mark{background:rgba(255,213,79,.42);padding:.05em .22em;border-radius:4px}',
     'img{max-width:100%;height:auto;border-radius:8px}',
     '@media print{body{padding:0}.markdown-body{max-width:none;padding:0;font-size:11.5pt}}'
@@ -1740,6 +1914,7 @@
       downloadFile(safeFileName(doc.name) + '.html', buildExportHtml(doc), 'text/html;charset=utf-8');
       toast('已导出独立 HTML');
     } else if (action === 'print') {
+      flushPendingRender();
       closeExportMenu();
       window.print();
     } else if (action === 'copy') {
@@ -1750,6 +1925,18 @@
   /* ======================================================================
    * 12. 视图模式 / 侧栏 / 聚焦 / 弹层
    * ==================================================================== */
+  function updateResizerAria() {
+    if (!els.paneResizer || !state.settings) return;
+    els.paneResizer.setAttribute('aria-valuenow', String(Math.round(state.settings.splitRatio * 100)));
+  }
+
+  function setSplitRatio(ratio, persist) {
+    state.settings.splitRatio = clamp(ratio, 0.28, 0.72);
+    els.main.style.setProperty('--split-ratio', String(state.settings.splitRatio));
+    updateResizerAria();
+    if (persist) saveSettings();
+  }
+
   function setMode(mode) {
     if (['read', 'split', 'edit'].indexOf(mode) === -1 || state.mode === mode) return;
     state.mode = mode;
@@ -1757,10 +1944,10 @@
     els.modeBtns.forEach((btn) => {
       const on = btn.dataset.mode === mode;
       btn.classList.toggle('active', on);
-      btn.setAttribute('aria-selected', String(on));
+      btn.setAttribute('aria-pressed', String(on));
     });
     if (state.renderTimer) flushPendingRender();
-    if (mode === 'edit' && state.search.open) closeSearch({ silent: true });
+    if (mode === 'edit' && state.search.open) closeSearch();
     requestAnimationFrame(() => {
       if (state.mode === 'split') {
         const emax = els.editor.scrollHeight - els.editor.clientHeight;
@@ -1776,10 +1963,16 @@
     else setMode('read');
   }
 
+  function syncSidebarState() {
+    const hidden = state.sidebarCollapsed || state.focus;
+    els.app.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
+    els.btnToggleSidebar.setAttribute('aria-expanded', String(!hidden));
+    setInert(els.sidebar, hidden);
+  }
+
   function setSidebarCollapsed(collapsed) {
     state.sidebarCollapsed = !!collapsed;
-    els.app.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
-    els.btnToggleSidebar.setAttribute('aria-expanded', String(!state.sidebarCollapsed));
+    syncSidebarState();
   }
 
   function toggleSidebar() {
@@ -1797,6 +1990,8 @@
     state.focus = next;
     els.app.classList.toggle('focus-mode', state.focus);
     els.btnFocus.classList.toggle('active', state.focus);
+    els.btnFocus.setAttribute('aria-pressed', String(state.focus));
+    syncSidebarState();
     toast(state.focus ? '已进入专注模式，按 F 或 Esc 退出' : '已退出专注模式');
   }
 
@@ -1804,20 +1999,33 @@
     const open = typeof force === 'boolean' ? force : els.exportMenu.hidden;
     els.exportMenu.hidden = !open;
     els.btnExport.setAttribute('aria-expanded', String(open));
+    if (open) {
+      const first = els.exportMenu.querySelector('.menu-item');
+      if (first) first.focus();
+    }
   }
   function closeExportMenu() { toggleExportMenu(false); }
 
+  let focusBeforeShortcuts = null;
   function openShortcuts() {
+    focusBeforeShortcuts = document.activeElement;
     els.shortcutsModal.hidden = false;
+    els.shortcutsClose.focus();
   }
   function closeShortcuts() {
+    const wasOpen = !els.shortcutsModal.hidden;
     els.shortcutsModal.hidden = true;
+    if (wasOpen) {
+      const back = (focusBeforeShortcuts && document.contains(focusBeforeShortcuts)) ? focusBeforeShortcuts : els.btnShortcuts;
+      try { back.focus(); } catch (e) { /* ignore */ }
+      focusBeforeShortcuts = null;
+    }
   }
 
   function handleEscape() {
     if (!els.shortcutsModal.hidden) { closeShortcuts(); return; }
     if (els.settingsPanel.classList.contains('open')) { closeSettings(); return; }
-    if (!els.exportMenu.hidden) { closeExportMenu(); return; }
+    if (!els.exportMenu.hidden) { closeExportMenu(); els.btnExport.focus(); return; }
     if (state.search.open) { closeSearch(); return; }
     if (state.focus) { toggleFocus(false); return; }
   }
@@ -1853,6 +2061,16 @@
       if (!item) return;
       closeExportMenu();
       handleExport(item.dataset.export);
+    });
+    els.exportMenu.addEventListener('keydown', (e) => {
+      const items = $$('.menu-item', els.exportMenu);
+      if (!items.length) return;
+      const idx = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); items[(idx + 1) % items.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); items[(idx - 1 + items.length) % items.length].focus(); }
+      else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
+      else if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeExportMenu(); els.btnExport.focus(); }
     });
     document.addEventListener('click', (e) => {
       if (!els.exportMenu.hidden && !e.target.closest('.menu-wrap')) closeExportMenu();
@@ -1906,7 +2124,16 @@
     els.editor.addEventListener('keydown', (e) => {
       if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
-        editSelection('  ', 2, 2);
+        const ta = els.editor;
+        const start = ta.selectionStart;
+        const end = ta.selectionEnd;
+        if (start === end) {
+          editSelection('  ', 2, 2);
+        } else {
+          // 有选区时保留选中文本，仅在其前增加两个空格缩进，避免替换丢失内容
+          const selected = ta.value.slice(start, end);
+          editSelection('  ' + selected, 2, 2 + selected.length);
+        }
       }
     });
     els.editorToolbar.addEventListener('click', (e) => {
@@ -1949,8 +2176,7 @@
       const rect = els.main.getBoundingClientRect();
       const onMove = (ev) => {
         const ratio = (ev.clientX - rect.left) / Math.max(1, rect.width);
-        state.settings.splitRatio = clamp(ratio, 0.28, 0.72);
-        els.main.style.setProperty('--split-ratio', String(state.settings.splitRatio));
+        setSplitRatio(ratio, false);
       };
       const onUp = () => {
         els.paneResizer.classList.remove('dragging');
@@ -1962,6 +2188,20 @@
       els.paneResizer.addEventListener('pointermove', onMove);
       els.paneResizer.addEventListener('pointerup', onUp);
       els.paneResizer.addEventListener('pointercancel', onUp);
+    });
+    els.paneResizer.addEventListener('keydown', (e) => {
+      if (state.mode !== 'split') return;
+      let target = null;
+      if (e.key === 'ArrowLeft') target = state.settings.splitRatio - 0.02;
+      else if (e.key === 'ArrowRight') target = state.settings.splitRatio + 0.02;
+      else if (e.key === 'Home') target = 0.28;
+      else if (e.key === 'End') target = 0.72;
+      if (target === null) return;
+      e.preventDefault();
+      setSplitRatio(target, true);
+    });
+    els.paneResizer.addEventListener('dblclick', () => {
+      if (state.mode === 'split') setSplitRatio(0.46, true);
     });
 
     // 搜索
@@ -2056,11 +2296,30 @@
       handleFiles(e.dataTransfer.files);
     });
 
+    // 页面隐藏 / 卸载前冲刷未落盘的草稿（仅示例文档）
+    window.addEventListener('pagehide', flushDraftSave);
+    window.addEventListener('beforeunload', flushDraftSave);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushDraftSave();
+    });
+
     // 全局快捷键
     document.addEventListener('keydown', (e) => {
       const mod = e.ctrlKey || e.metaKey;
       const key = String(e.key || '').toLowerCase();
       const target = e.target;
+
+      // 弹层打开时：限制 Tab 焦点留在弹层内，并屏蔽底层快捷键
+      if (!els.shortcutsModal.hidden) {
+        if (e.key === 'Escape') { e.preventDefault(); closeShortcuts(); return; }
+        if (e.key === 'Tab') { trapTabKey(e, els.shortcutsModal.querySelector('.modal-card')); }
+        return;
+      }
+      if (els.settingsPanel.classList.contains('open')) {
+        if (e.key === 'Escape') { e.preventDefault(); closeSettings(); return; }
+        if (e.key === 'Tab') { trapTabKey(e, els.settingsPanel); }
+        return;
+      }
 
       if (target === els.searchInput && (e.key === 'Enter' || e.key === 'Escape')) return;
 
@@ -2102,6 +2361,7 @@
     bindEvents();
     applySettings();
     if (window.innerWidth < 900) setSidebarCollapsed(true);
+    else syncSidebarState();
     const lastId = safeGet(LAST_DOC_KEY);
     const last = state.docs.find((d) => d.id === lastId && d.kind === 'sample');
     activateDoc(last ? last.id : state.docs[0].id);
