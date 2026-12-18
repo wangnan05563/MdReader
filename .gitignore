@@ -1,0 +1,44 @@
+# 操作系统与资源管理器
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# 编辑器 / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.sublime-project
+*.sublime-workspace
+
+# 依赖与构建产物（本项目零依赖，防御性忽略）
+node_modules/
+dist/
+build/
+out/
+coverage/
+*.log
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# 本地环境与密钥
+.env
+.env.*
+*.local
+*.pem
+*.key
+
+# 临时文件与测试产物
+tmp/
+temp/
+*.tmp
+*.bak
+test-results/
+playwright-report/
+screenshots/

@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="MdReader —— 快速、优雅、本地优先的 Markdown 阅读器（可交互 DEMO）">
+  <title>MdReader · 快速 Markdown 阅读器</title>
+  <script>
+    // 首屏渲染前应用已保存的主题，避免主题闪烁（localStorage 不可用时保持默认浅色）
+    (function () {
+      try {
+        var raw = localStorage.getItem('mdreader.settings');
+        var saved = raw ? JSON.parse(raw) : {};
+        var theme = saved.theme || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) { /* ignore */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app" id="app" data-mode="read">
+
+    <!-- 顶部阅读进度条 -->
+    <div class="progress-bar" aria-hidden="true"><div class="progress-fill" id="progressFill"></div></div>
+
+    <!-- ===== 顶栏 ===== -->
+    <header class="app-bar">
+      <div class="bar-left">
+        <button class="icon-btn" id="btnToggleSidebar" type="button" title="切换侧栏 (Ctrl + \)" aria-label="切换侧栏" aria-expanded="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+        </button>
+        <button class="brand" id="brandHome" type="button" title="返回欢迎页">
+          <span class="brand-mark" aria-hidden="true">M<span class="brand-caret">↓</span></span>
+          <span class="brand-name">MdReader</span>
+        </button>
+        <span class="doc-title" id="docTitle">欢迎使用 MdReader</span>
+        <span class="dirty-dot" id="dirtyDot" title="草稿待保存" hidden></span>
+      </div>
+
+      <div class="mode-switch" role="tablist" aria-label="视图模式">
+        <button class="mode-btn active" type="button" role="tab" aria-selected="true" data-mode="read" title="阅读模式 (Alt + 1)">阅读</button>
+        <button class="mode-btn" type="button" role="tab" aria-selected="false" data-mode="split" title="分屏模式 (Alt + 2)">分屏</button>
+        <button class="mode-btn" type="button" role="tab" aria-selected="false" data-mode="edit" title="编辑模式 (Alt + 3)">编辑</button>
+      </div>
+
+      <div class="bar-right">
+        <button class="icon-btn" id="btnOpen" type="button" title="打开本地文件 (Ctrl + O)" aria-label="打开本地文件">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        </button>
+        <button class="icon-btn" id="btnSearch" type="button" title="文内搜索 (Ctrl + F 或 /)" aria-label="文内搜索">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
+        <button class="icon-btn" id="btnFocus" type="button" title="专注模式 (F)" aria-label="专注模式">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+        </button>
+        <div class="menu-wrap">
+          <button class="btn ghost" id="btnExport" type="button" aria-haspopup="menu" aria-expanded="false" title="导出当前文档">
+            导出
+            <svg viewBox="0 0 24 24" class="caret" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="menu" id="exportMenu" role="menu" hidden>
+            <button class="menu-item" type="button" role="menuitem" data-export="md">下载 Markdown（.md）</button>
+            <button class="menu-item" type="button" role="menuitem" data-export="html">导出独立 HTML</button>
+            <button class="menu-item" type="button" role="menuitem" data-export="print">打印 / 另存为 PDF</button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" type="button" role="menuitem" data-export="copy">复制 Markdown 全文</button>
+          </div>
+        </div>
+        <button class="icon-btn" id="btnTheme" type="button" title="切换浅色 / 深色主题" aria-label="切换主题">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <button class="icon-btn" id="btnSettings" type="button" title="阅读设置" aria-label="阅读设置">
+          <span class="aa-icon" aria-hidden="true">Aa</span>
+        </button>
+        <button class="icon-btn" id="btnShortcuts" type="button" title="快捷键 (?)" aria-label="快捷键">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.8 2.8 0 0 1 5.5.9c0 1.8-2.7 2.2-2.7 4"/><line x1="12" y1="17.2" x2="12" y2="17.3"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ===== 工作区 ===== -->
+    <div class="workbench">
+
+      <!-- 左侧栏：文档库 + 大纲 -->
+      <aside class="sidebar" id="sidebar" aria-label="侧栏">
+        <div class="side-section doc-section">
+          <div class="side-head">
+            <span>文档</span>
+            <button class="mini-btn" id="btnSideOpen" type="button" title="打开本地文件 (Ctrl + O)">打开</button>
+          </div>
+          <div class="doc-list" id="docList" role="list"></div>
+        </div>
+        <div class="side-section toc-section">
+          <div class="side-head">
+            <span>大纲</span>
+            <span class="pill" id="tocCount">0</span>
+          </div>
+          <nav class="toc" id="toc" aria-label="文档大纲"></nav>
+        </div>
+      </aside>
+
+      <main class="main" id="main">
+
+        <!-- 编辑面板 -->
+        <section class="pane editor-pane" id="editorPane" aria-label="Markdown 编辑器">
+          <div class="editor-toolbar" id="editorToolbar" role="toolbar" aria-label="格式工具栏">
+            <button class="tool-btn" type="button" data-action="h1" title="一级标题">H1</button>
+            <button class="tool-btn" type="button" data-action="h2" title="二级标题">H2</button>
+            <button class="tool-btn" type="button" data-action="h3" title="三级标题">H3</button>
+            <span class="tool-sep" aria-hidden="true"></span>
+            <button class="tool-btn" type="button" data-action="bold" title="加粗 (Ctrl + B)"><b>B</b></button>
+            <button class="tool-btn" type="button" data-action="italic" title="斜体 (Ctrl + I)"><i>I</i></button>
+            <button class="tool-btn" type="button" data-action="strike" title="删除线"><s>S</s></button>
+            <button class="tool-btn mono" type="button" data-action="code" title="行内代码">&lt;/&gt;</button>
+            <span class="tool-sep" aria-hidden="true"></span>
+            <button class="tool-btn" type="button" data-action="quote" title="引用">引用</button>
+            <button class="tool-btn" type="button" data-action="ul" title="无序列表">无序</button>
+            <button class="tool-btn" type="button" data-action="ol" title="有序列表">有序</button>
+            <button class="tool-btn" type="button" data-action="task" title="任务列表">任务</button>
+            <span class="tool-sep" aria-hidden="true"></span>
+            <button class="tool-btn" type="button" data-action="link" title="链接 (Ctrl + K)">链接</button>
+            <button class="tool-btn" type="button" data-action="codeblock" title="代码块">代码块</button>
+            <button class="tool-btn" type="button" data-action="table" title="插入表格">表格</button>
+            <button class="tool-btn" type="button" data-action="hr" title="分割线">分割线</button>
+            <span class="tool-sep" aria-hidden="true"></span>
+            <button class="tool-btn accent" type="button" data-action="format" title="整理 Markdown 格式（标题空行、行尾空白、连续空行）">整理格式</button>
+          </div>
+          <div class="editor-wrap">
+            <textarea id="editor" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Markdown 源码编辑器" placeholder="在这里输入 Markdown…"></textarea>
+          </div>
+        </section>
+
+        <div class="pane-resizer" id="paneResizer" title="拖动调整分屏比例" aria-hidden="true"></div>
+
+        <!-- 阅读面板 -->
+        <section class="pane preview-pane" id="previewPane" aria-label="阅读视图">
+          <div class="preview-scroll" id="previewScroll">
+            <article class="markdown-body" id="preview"></article>
+          </div>
+        </section>
+
+        <!-- 文内搜索浮层 -->
+        <div class="search-bar" id="searchBar" hidden role="search">
+          <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="searchInput" type="text" placeholder="在文档中查找…" autocomplete="off" spellcheck="false" aria-label="搜索关键词">
+          <span class="search-count" id="searchCount" aria-live="polite">0/0</span>
+          <button class="icon-btn sm" id="searchPrev" type="button" title="上一处 (Shift + Enter)" aria-label="上一处">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>
+          </button>
+          <button class="icon-btn sm" id="searchNext" type="button" title="下一处 (Enter)" aria-label="下一处">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <button class="icon-btn sm" id="searchClose" type="button" title="关闭 (Esc)" aria-label="关闭搜索">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+      </main>
+    </div>
+
+    <!-- 底部状态栏 -->
+    <footer class="status-bar">
+      <div class="status-left">
+        <span id="statusStats">0 字 · 0 行 · 约 1 分钟</span>
+        <span class="status-sep cursor-sep">·</span>
+        <span id="statusCursor">行 1，列 1</span>
+      </div>
+      <div class="status-right">
+        <span id="statusSave">就绪</span>
+        <span class="status-sep">·</span>
+        <span id="statusRender">渲染 — ms</span>
+        <span class="status-sep progress-sep">·</span>
+        <span id="statusProgress">阅读 0%</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ===== 阅读设置抽屉 ===== -->
+  <div class="settings-backdrop" id="settingsBackdrop"></div>
+  <aside class="settings-panel" id="settingsPanel" aria-label="阅读设置" aria-hidden="true">
+    <div class="settings-head">
+      <h2>阅读设置</h2>
+      <button class="icon-btn sm" id="settingsClose" type="button" title="关闭" aria-label="关闭设置">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="settings-body">
+      <div class="setting-group">
+        <div class="setting-label">主题</div>
+        <div class="seg-options cols-3" id="themeOptions">
+          <button class="seg-option" type="button" data-theme-opt="light"><span class="swatch swatch-light" aria-hidden="true"></span>浅色</button>
+          <button class="seg-option" type="button" data-theme-opt="sepia"><span class="swatch swatch-sepia" aria-hidden="true"></span>护眼</button>
+          <button class="seg-option" type="button" data-theme-opt="dark"><span class="swatch swatch-dark" aria-hidden="true"></span>深色</button>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <div class="setting-label">正文字体</div>
+        <div class="seg-options cols-2" id="fontOptions">
+          <button class="seg-option" type="button" data-font-opt="sans">无衬线</button>
+          <button class="seg-option" type="button" data-font-opt="serif">衬线</button>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <div class="setting-label"><span>字号</span><span class="setting-value" id="fontSizeValue">17 px</span></div>
+        <input type="range" id="fontSizeRange" min="14" max="22" step="1" value="17" aria-label="正文字号">
+        <div class="range-hints"><span>紧凑</span><span>舒适</span></div>
+      </div>
+
+      <div class="setting-group">
+        <div class="setting-label"><span>正文宽度</span><span class="setting-value" id="contentWidthValue">760 px</span></div>
+        <input type="range" id="contentWidthRange" min="600" max="980" step="20" value="760" aria-label="正文宽度">
+        <div class="range-hints"><span>窄</span><span>宽</span></div>
+      </div>
+
+      <div class="setting-group">
+        <div class="setting-label"><span>行高</span><span class="setting-value" id="lineHeightValue">1.8</span></div>
+        <input type="range" id="lineHeightRange" min="1.5" max="2.1" step="0.05" value="1.8" aria-label="行高">
+        <div class="range-hints"><span>紧凑</span><span>宽松</span></div>
+      </div>
+
+      <div class="settings-foot">
+        <button class="btn block" id="btnResetSettings" type="button">恢复默认设置</button>
+        <p class="settings-tip">所有设置与草稿仅保存在浏览器本地（localStorage），不会上传到任何服务器。</p>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ===== 快捷键弹窗 ===== -->
+  <div class="modal" id="shortcutsModal" hidden>
+    <div class="modal-backdrop" data-close-modal="shortcutsModal"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle">
+      <div class="modal-head">
+        <h2 id="shortcutsTitle">快捷键</h2>
+        <button class="icon-btn sm" id="shortcutsClose" type="button" title="关闭 (Esc)" aria-label="关闭">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="shortcut-list">
+        <div class="shortcut-row"><span>打开本地文件</span><span><kbd>Ctrl</kbd> + <kbd>O</kbd></span></div>
+        <div class="shortcut-row"><span>文内搜索</span><span><kbd>Ctrl</kbd> + <kbd>F</kbd> 或 <kbd>/</kbd></span></div>
+        <div class="shortcut-row"><span>阅读 / 编辑模式切换</span><span><kbd>Ctrl</kbd> + <kbd>E</kbd></span></div>
+        <div class="shortcut-row"><span>阅读 / 分屏 / 编辑</span><span><kbd>Alt</kbd> + <kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></span></div>
+        <div class="shortcut-row"><span>下载 Markdown</span><span><kbd>Ctrl</kbd> + <kbd>S</kbd></span></div>
+        <div class="shortcut-row"><span>切换侧栏</span><span><kbd>Ctrl</kbd> + <kbd>\</kbd></span></div>
+        <div class="shortcut-row"><span>专注模式</span><span><kbd>F</kbd></span></div>
+        <div class="shortcut-row"><span>编辑：加粗 / 斜体 / 链接</span><span><kbd>Ctrl</kbd> + <kbd>B</kbd> / <kbd>I</kbd> / <kbd>K</kbd></span></div>
+        <div class="shortcut-row"><span>快捷键面板</span><span><kbd>?</kbd></span></div>
+        <div class="shortcut-row"><span>关闭弹层 / 搜索</span><span><kbd>Esc</kbd></span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 拖拽打开文件浮层 -->
+  <div class="drop-overlay" id="dropOverlay" hidden>
+    <div class="drop-box">
+      <strong>松开以打开 Markdown 文件</strong>
+      <span>支持 .md / .markdown / .txt，可同时拖入多个文件</span>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+  <input type="file" id="fileInput" accept=".md,.markdown,.mdown,.mkd,.txt,text/markdown,text/plain" multiple hidden>
+
+  <!-- ===== 内置示例文档（type=text/markdown 不会被浏览器执行） ===== -->
+
+  <script type="text/markdown" data-sample-id="welcome" data-sample-name="欢迎使用 MdReader">
+# 欢迎使用 MdReader
+
+> 一款为「快速阅读」而生的本地 Markdown 阅读器：打开即读，顺手可改。
+
+MdReader 把阅读体验放在第一位：干净的排版、自动生成的大纲、恰到好处的留白，以及在需要时随时出现的编辑能力。
+
+## 为什么选择 MdReader
+
+- **快**：纯本地渲染，零第三方依赖，打开文档即刻可读
+- **净**：阅读优先的界面，侧栏与工具栏都可以收起
+- **美**：浅色 / 深色 / 护眼三套主题，中西文排版专门调校
+- **轻**：不注册、不上传、不联网，所有内容只留在你的电脑上
+
+> [!TIP]
+> 按 `Ctrl + O` 打开本地 `.md` 文件，或直接把文件拖进窗口。
+
+## 三步上手
+
+1. 在左侧「文档」中切换内置示例，或打开你本地的 Markdown 文件
+2. 在顶部切换 **阅读 / 分屏 / 编辑** 三种模式
+3. 点击右上角 **Aa** 调整主题、字体、字号、行宽与行高
+
+## 阅读增强
+
+| 能力 | 说明 | 快捷键 |
+| --- | --- | --- |
+| 大纲导航 | 自动提取标题，点击跳转并随滚动高亮 | — |
+| 文内搜索 | 高亮全部匹配并逐个定位 | `Ctrl + F` 或 `/` |
+| 阅读进度 | 顶部进度条与状态栏百分比，自动记忆上次位置 | — |
+| 专注模式 | 一键收起侧栏，专注当前内容 | `F` |
+
+## 编辑与实时预览
+
+切换到 **分屏** 模式：左侧修改 Markdown，右侧即时渲染；工具栏提供标题、加粗、列表、表格、链接等常用格式化操作。
+
+```javascript
+// 渲染管线：块级解析 → 行内解析 → 语法高亮
+const { html, headings } = MdReader.render(source);
+console.log(`提取到 ${headings.length} 个标题`);
+```
+
+- [x] 实时预览与滚动同步
+- [x] 一键整理 Markdown 格式
+- [ ] 数学公式与图表渲染（规划中）
+
+## 常用快捷键
+
+| 快捷键 | 功能 |
+| --- | --- |
+| `Ctrl + O` | 打开本地文件 |
+| `Ctrl + F` | 文内搜索 |
+| `Ctrl + E` | 阅读 / 编辑模式切换 |
+| `Ctrl + S` | 下载 Markdown |
+| `Alt + 1 / 2 / 3` | 阅读 / 分屏 / 编辑 |
+| `?` | 打开快捷键面板 |
+
+> [!NOTE]
+> 当前文档与你的修改会自动保存在浏览器本地草稿中（localStorage），刷新页面后可以继续阅读或编辑。
+  </script>
+
+  <script type="text/markdown" data-sample-id="longform" data-sample-name="为什么「本地优先」的写作工具正在回归">
+# 为什么「本地优先」的写作工具正在回归
+
+> 当文档越来越多地散落在云端标签页、订阅席位与随时可能改版的在线服务里，一部分写作者开始重新珍视一种朴素的确定性：文件在我手里，打开就能读。
+
+## 引言：被切碎的阅读体验
+
+我们每天都在读 Markdown：项目的 README、一份技术方案、一篇发布说明，或者自己攒了很久的读书笔记。它们大多以纯文本的形式安静地躺在硬盘里，却常常需要被拖进一个重型的知识库软件、上传到某个在线编辑器，或者干脆在代码编辑器里忍受没有排版的预览。
+
+阅读本该是一件轻快的事。可现实是，打开一份几千字的文档，往往先要等待应用启动、登录同步、加载插件，然后在一排工具栏和侧边面板之间找到正文。**工具在争夺注意力，而不是让位于内容。**
+
+## 一、云端协作之后，我们重新发现了本地文件
+
+云端文档带来了实时协作与跨设备同步，这无可否认。但对于大量「只读为主、偶尔修改」的个人文档来说，本地文件有几个难以替代的优点：
+
+- **速度**：没有网络往返与同步等待，打开即读
+- **所有权**：一份 `.md` 文件可以被任何编辑器打开，不依赖某家公司的服务器
+- **离线可用**：在飞机上、在高铁隧道里，阅读不会被中断
+- **可备份**：复制、压缩、放进版本控制，一切都简单明了
+
+> [!NOTE]
+> 本地优先并不意味着拒绝云端，而是让云端成为可选项：核心体验在没有网络时依然完整。
+
+## 二、阅读器为什么需要「克制」
+
+打开一款笔记软件，你通常会看到：文件树、标签、图标、引用图谱、AI 助手面板，以及至少三个主题商店入口。这些功能对知识管理很有价值，但对「读一份文档」这个动作本身，它们大多是噪音。
+
+好的阅读器应该像一个安静的图书馆：
+
+| 设计选择 | 常见的做法 | MdReader 的选择 |
+| --- | --- | --- |
+| 首屏 | 工作台、仪表盘 | 直接显示文档正文 |
+| 导航 | 多层菜单与文件夹 | 一列自动生成的大纲 |
+| 工具栏 | 常驻多行按钮 | 仅在编辑时分屏出现 |
+| 主题 | 设置深处多级菜单 | 顶栏一键切换 |
+
+克制的另一层含义是**不替用户做决定**。有些编辑器会在打开或保存时自动重排 Markdown 源文件，甚至改写列表符号与空行；对在意版本差异的写作者来说，这会制造大量无意义的 diff。MdReader 的做法是：阅读模式永不写盘，只有当你显式编辑或整理格式时，源文本才会改变。
+
+## 三、好排版是无声的阅读加速器
+
+「快速阅读」不只取决于程序跑得多快，也取决于眼睛是否省力。排版研究中常被提到的几个要点，在这个项目里被直接落成了默认值：
+
+1. **控制每行字数**：正文最大宽度默认 760 像素，每行大约 40 到 45 个汉字，视线回扫更轻松
+2. **足够的行高**：默认 1.8 倍行距，中文密集笔画不会互相挤压
+3. **明确的层级**：标题字号按层级递减，并辅以细分隔线，扫读时能迅速定位章节
+4. **克制的色彩**：正文使用高对比度中性色，强调色只用于链接、选中与进度等关键位置
+5. **代码也有呼吸感**：等宽字体、独立底色、语言标签与一键复制，减少阅读中断
+
+> 「留白不是空白，而是让信息获得呼吸的空间。」
+
+## 四、编辑与阅读并非对立
+
+需要改一段文字时，切换应用意味着上下文的丢失。分屏视图把「读」和「改」放在同一屏里：左侧是源码，右侧是渲染结果，修改后几乎立刻可见。
+
+```python
+# 一个简单的阅读时长估算
+def reading_minutes(text: str) -> int:
+    cjk = sum(1 for ch in text if '\u4e00' <= ch <= '\u9fff')
+    english_words = len([w for w in text.split() if w.isascii()])
+    return max(1, round(cjk / 400 + english_words / 220))
+```
+
+这种即时反馈带来的价值是**心流的连续性**：你不需要离开当前页面，不必等待保存，也不必担心预览与源文不一致。
+
+- [x] 输入到渲染的间隔小于 100 毫秒
+- [x] 编辑器与预览区的滚动比例同步
+- [x] 常见格式操作一键完成
+- [ ] 跨文档保存不同视图比例（规划中）
+
+## 五、轻量并不意味着能力少
+
+有人会担心：零依赖、纯前端的小工具，解析能力会不会很弱？对于日常文档，Markdown 的核心语法并不复杂——标题、段落、强调、列表、引用、代码块、表格、链接与脚注，已经覆盖了绝大多数技术文档的需求。
+
+真正重要的是在常见场景下**稳定、可预期**。与其追求支持所有方言，不如把最常用的二十种写法做到渲染准确、样式统一、出错可排查。
+
+```json
+{
+  "name": "mdreader",
+  "version": "0.1.0-demo",
+  "features": ["reading", "live-preview", "search", "export"],
+  "dependencies": {}
+}
+```
+
+## 六、结语
+
+工具应当像一扇擦得很干净的窗：你透过它看见风景，却很少注意到窗框本身。本地优先、阅读优先、克制而美——这是 MdReader 想坚持的几件小事。
+
+> [!TIP]
+> 当前这篇长文可以直接用来体验：左右两侧的目录、顶部的进度条、按 `/` 唤起的文内搜索，以及右上角的主题与字号设置。
+  </script>
+
+  <script type="text/markdown" data-sample-id="syntax" data-sample-name="Markdown 语法速查">
+# Markdown 语法速查
+
+本文档覆盖 MdReader 解析器支持的主要语法，可以作为日常写作的参考。
+
+## 标题与分隔线
+
+一级到六级标题使用 `#` 到 `######`，下方是三级标题示例：
+
+### 这是一个三级标题
+
+---
+
+## 段落与强调
+
+普通段落支持 **加粗**、*斜体*、***加粗斜体***、~~删除线~~、==高亮== 以及 `行内代码`。
+
+行尾加两个空格可以强制换行；也可以用反斜杠在正常段落中\
+换行。
+
+## 列表
+
+无序列表：
+
+- 支持嵌套
+  - 第二层条目
+  - 另一个第二层条目
+- 回到第一层
+
+有序列表：
+
+1. 第一步：打开文档
+2. 第二步：开始阅读
+3. 第三步：顺手修改
+
+任务列表：
+
+- [x] 已完成的任务
+- [ ] 待办的任务
+- [ ] 支持多个待办项
+
+## 引用与提示块
+
+> 普通引用：简洁是可靠的前提。
+
+> [!NOTE]
+> `NOTE` 提示块适合补充说明。
+
+> [!TIP]
+> `TIP` 提示块适合给出操作建议。
+
+> [!WARNING]
+> `WARNING` 提示块用于需要特别注意的内容。
+
+## 表格
+
+| 左对齐 | 居中对齐 | 右对齐 |
+| :--- | :---: | ---: |
+| 单元格 | 单元格 | 单元格 |
+| 支持 `行内代码` | 支持 **强调** | 123 |
+
+## 代码块
+
+```bash
+# 安装并启动一个静态服务器
+npx serve ./demo
+```
+
+```javascript
+function debounce(fn, wait = 50) {
+  let timer = 0;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), wait);
+  };
+}
+```
+
+```html
+<article class="markdown-body">
+  <h1>Hello, MdReader</h1>
+</article>
+```
+
+```css
+.markdown-body {
+  max-width: 760px;
+  line-height: 1.8;
+}
+```
+
+```json
+{
+  "theme": "dark",
+  "fontSize": 17,
+  "offline": true
+}
+```
+
+## 链接、图片与脚注
+
+- 链接示例：[Markdown 规范](https://commonmark.org/)
+- 自动链接：<https://github.github.com/gfm/>
+- 脚注示例：Markdown 是一种轻量级标记语言[^1]。
+
+![MdReader 徽章](data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='360'%20height='76'%3E%3Cdefs%3E%3ClinearGradient%20id='g'%20x1='0'%20y1='0'%20x2='1'%20y2='1'%3E%3Cstop%20offset='0'%20stop-color='%234f46e5'/%3E%3Cstop%20offset='1'%20stop-color='%237c3aed'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width='360'%20height='76'%20rx='16'%20fill='url(%23g)'/%3E%3Ctext%20x='180'%20y='47'%20font-family='Arial,Helvetica,sans-serif'%20font-size='24'%20font-weight='700'%20fill='white'%20text-anchor='middle'%3EMdReader%20%C2%B7%20Fast%20Reading%3C/text%3E%3C/svg%3E)
+
+## 转义与原始 HTML
+
+原始 HTML 不会被执行，而是按文本安全展示：`<script>alert('xss')</script>`。
+
+[^1]: 脚注支持多行内容，会自动汇总到文档末尾。
+  </script>
+
+  <script src="app.js"></script>
+</body>
+</html>
