@@ -11,8 +11,11 @@
       try {
         var raw = localStorage.getItem('mdreader.settings');
         var saved = raw ? JSON.parse(raw) : {};
-        var theme = saved && saved.theme;
         var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        // 未手动选过主题（themeAuto）时跟随系统配色，与 app.js 的 loadSettings 保持一致
+        var theme = saved.themeAuto === true || saved.theme === undefined
+          ? (prefersDark ? 'dark' : 'light')
+          : saved.theme;
         if (['light', 'dark', 'sepia'].indexOf(theme) === -1) theme = prefersDark ? 'dark' : 'light';
         document.documentElement.setAttribute('data-theme', theme);
       } catch (e) { /* ignore */ }
@@ -497,7 +500,7 @@ def reading_minutes(text: str) -> int:
 
 ```bash
 # 安装并启动一个静态服务器
-npx serve ./demo
+npx serve ./docs/demo
 ```
 
 ```javascript

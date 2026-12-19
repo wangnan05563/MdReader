@@ -327,6 +327,14 @@
       const idx = store.push(html) - 1;
       return '\u0000' + idx + '\u0000';
     };
+    // 还原被反斜杠转义保护起来的字符（按原始字面量用于 URL 判定，避免占位符泄漏进链接）
+    const unescapeEntities = (s) => s.replace(/&(amp|lt|gt|quot|#39);/g, (m, n) => (
+      { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[n]
+    ));
+    const restoreUrl = (s) => String(s).replace(/\u0000(\d+)\u0000/g, (m, i) => {
+      const v = store[Number(i)];
+      return v == null ? '' : unescapeEntities(v);
+    });
 
     let text = String(src == null ? '' : src);
 
@@ -344,7 +352,7 @@
 
     // 3) 图片
     text = text.replace(/!\[([^\]]*)\]\(\s*((?:[^()\s]|\([^()\s]*\))*)(?:\s+["']([^"']*)["'])?\s*\)/g, (m, alt, url, title) => {
-      const safe = sanitizeUrl(url, true);
+      const safe = sanitizeUrl(restoreUrl(url), true);
       if (!safe) return put(escapeHtml(alt));
       const t = title ? ' title="' + escapeAttr(title) + '"' : '';
       return put('<img src="' + escapeAttr(safe) + '" alt="' + escapeAttr(alt) + '"' + t + ' loading="lazy" decoding="async" referrerpolicy="no-referrer">');
@@ -352,7 +360,7 @@
 
     // 4) 链接（内部文字递归解析）
     text = text.replace(/\[([^\]]+)\]\(\s*((?:[^()\s]|\([^()\s]*\))*)(?:\s+["']([^"']*)["'])?\s*\)/g, (m, label, url, title) => {
-      const safe = sanitizeUrl(url, false);
+      const safe = sanitizeUrl(restoreUrl(url), false);
       const inner = renderInline(label, ctx);
       if (!safe) return put(inner);
       const t = title ? ' title="' + escapeAttr(title) + '"' : '';
@@ -379,10 +387,7 @@
       return (isCjk(prev) || isCjk(next)) ? '' : ' ';
     });
 
-    // 8) 转义 HTML（原始标签不会被浏览器执行）
-    text = escapeHtml(text);
-
-    // 9) 脚注引用
+    // 8) 脚注引用（放在转义前：脚注 id 可能包含 & 等字符，转义后无法与定义匹配）
     text = text.replace(/\[\^([^\]\s]+)\]/g, (m, id) => {
       if (!ctx.fnDefs || !ctx.fnDefs.has(id)) return m;
       if (!ctx.fnIndex.has(id)) {
@@ -391,8 +396,16 @@
       }
       const safeId = fnSafe(id);
       const num = ctx.fnIndex.get(id);
-      return put('<sup class="fn-ref" id="fnref-' + safeId + '"><a href="#fn-' + safeId + '">[' + num + ']</a></sup>');
+      // 同一脚注被多次引用时只有第一处带 id，避免重复 DOM id
+      if (!ctx.fnRefCount) ctx.fnRefCount = new Map();
+      const refCount = (ctx.fnRefCount.get(id) || 0) + 1;
+      ctx.fnRefCount.set(id, refCount);
+      const idAttr = refCount === 1 ? ' id="fnref-' + safeId + '"' : '';
+      return put('<sup class="fn-ref"' + idAttr + '><a href="#fn-' + safeId + '">[' + num + ']</a></sup>');
     });
+
+    // 9) 转义 HTML（原始标签不会被浏览器执行）
+    text = escapeHtml(text);
 
     // 10) 强调 / 删除线 / 高亮（递归处理嵌套）
     const em = (s) => {
@@ -422,8 +435,12 @@
     return text;
   }
 
+  /**
+   * 脚注 id → DOM id：把非 [A-Za-z0-9-] 字符按 `_<hex>_` 编码，保证不同 id 不会映射到同一个值
+   * （旧实现统一替换为 `_`，`a-b` 与 `a.b` 会撞成同一个 id）
+   */
   function fnSafe(id) {
-    return String(id).replace(/[^\w-]/g, '_');
+    return String(id).replace(/[^A-Za-z0-9-]/g, (ch) => '_' + ch.codePointAt(0).toString(16) + '_');
   }
 
   function buildHeading(level, raw, ctx) {
@@ -724,7 +741,8 @@
       slug: 0,
       fnDefs: fnDefs,
       fnOrder: [],
-      fnIndex: new Map()
+      fnIndex: new Map(),
+      fnRefCount: new Map()
     };
     let html = parseBlocks(lines, ctx);
 
@@ -984,6 +1002,7 @@
   }
 
   function renderTOC() {
+    const prevScroll = els.toc.scrollTop;
     els.toc.textContent = '';
     els.tocCount.textContent = String(state.headings.length);
     if (!state.headings.length) {
@@ -997,7 +1016,7 @@
     state.headings.forEach((h) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'toc-item';
+      btn.className = 'toc-item' + (h.id === state.activeHeadingId ? ' active' : '');
       btn.dataset.target = h.id;
       btn.style.setProperty('--lvl', String(Math.min(h.level, 6)));
       btn.textContent = h.text || '（无标题）';
@@ -1005,6 +1024,8 @@
       frag.appendChild(btn);
     });
     els.toc.appendChild(frag);
+    // 重建后恢复大纲滚动位置，避免编辑时大纲视口被重置
+    els.toc.scrollTop = prevScroll;
   }
 
   function setActiveToc(id) {
@@ -1238,9 +1259,10 @@
 
     const saved = parseFloat(safeGet(POS_PREFIX + id) || '0');
     requestAnimationFrame(() => {
-      if (saved > 0 && saved < 1) {
+      // 0 视为未记录；1（滚到底部）同样需要恢复
+      if (saved > 0) {
         const max = els.previewScroll.scrollHeight - els.previewScroll.clientHeight;
-        els.previewScroll.scrollTop = saved * max;
+        els.previewScroll.scrollTop = clamp(saved, 0, 1) * max;
       }
       updateScrollState();
     });
@@ -1268,6 +1290,24 @@
     toast('已恢复示例原文');
   }
 
+  const MAX_FILE_BYTES = 5 * 1024 * 1024;
+
+  /** 读取本地文本：识别 BOM；优先按 UTF-8 严格解码，失败回退 GB18030（Windows 记事本常见） */
+  async function readFileText(file) {
+    if (typeof file.arrayBuffer !== 'function' || typeof TextDecoder === 'undefined') return file.text();
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    if (bytes.length >= 2) {
+      if (bytes[0] === 0xFF && bytes[1] === 0xFE) return new TextDecoder('utf-16le').decode(buf);
+      if (bytes[0] === 0xFE && bytes[1] === 0xFF) return new TextDecoder('utf-16be').decode(buf);
+    }
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+    } catch (e) {
+      try { return new TextDecoder('gb18030').decode(buf); } catch (e2) { return new TextDecoder('utf-8').decode(buf); }
+    }
+  }
+
   async function handleFiles(fileList) {
     const files = Array.from(fileList || []);
     const accepted = files.filter((f) => /\.(md|markdown|mdown|mkd|txt)$/i.test(f.name) || (f.type && f.type.indexOf('text/') === 0));
@@ -1280,17 +1320,27 @@
     let failedCount = 0;
     for (let i = 0; i < accepted.length; i++) {
       const file = accepted[i];
+      if (file.size > MAX_FILE_BYTES) {
+        failedCount++;
+        toast('文件超过 5 MB，暂不支持：' + file.name);
+        continue;
+      }
       try {
-        let text = await file.text();
+        let text = await readFileText(file);
         text = text.replace(/^\uFEFF/, '');
         if (!text.trim()) emptyCount++;
-        const existing = state.docs.find((d) => d.kind === 'local' && d.name === file.name);
+        // 同名不同内容（不同目录 / 不同版本）保留为独立条目，避免静默覆盖
+        const existing = state.docs.find((d) => d.kind === 'local' && d.name === file.name
+          && d.size === file.size && d.lastModified === file.lastModified);
         if (existing) {
           existing.content = text;
           lastId = existing.id;
         } else {
           const id = 'local-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
-          state.docs.push({ id: id, name: file.name, kind: 'local', badge: '本地', original: null, content: text });
+          state.docs.push({
+            id: id, name: file.name, kind: 'local', badge: '本地', original: null,
+            content: text, size: file.size, lastModified: file.lastModified
+          });
           lastId = id;
         }
       } catch (err) {
@@ -1435,11 +1485,15 @@
   function headingTransform(level) {
     const hashes = '#'.repeat(level);
     return (line) => {
-      const m = /^(\s*)(#{1,6})[ \t]+(.*)$/.exec(line);
-      const indent = m ? m[1] : (/^\s*/.exec(line) || [''])[0];
-      const text = m ? m[3] : line.trim();
-      if (m && m[2] === hashes) return indent + text;
-      return indent + hashes + ' ' + text;
+      // 兼容 `# 标题` 与紧贴的 `#标题`，避免在已有 # 前面再叠一层（`## #标题`）
+      const m = /^(\s*)(#{1,6})[ \t]*(.*)$/.exec(line);
+      if (m) {
+        const text = m[3].trim();
+        if (m[2] === hashes) return m[1] + text;
+        return m[1] + hashes + (text ? ' ' + text : '');
+      }
+      const indent = (/^\s*/.exec(line) || [''])[0];
+      return indent + hashes + ' ' + line.trim();
     };
   }
 
@@ -1681,7 +1735,6 @@
     state.search.query = '';
     state.search.matches = [];
     state.search.index = -1;
-    els.searchInput.value = '';
     updateSearchCount();
     if (!opts.silent && had) renderPreview();
   }
@@ -1692,7 +1745,7 @@
   function getDefaultSettings() {
     let prefersDark = false;
     try { prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches; } catch (e) { /* ignore */ }
-    return { theme: prefersDark ? 'dark' : 'light', font: 'sans', fontSize: 17, width: 760, lineHeight: 1.8, splitRatio: 0.46 };
+    return { theme: prefersDark ? 'dark' : 'light', themeAuto: true, font: 'sans', fontSize: 17, width: 760, lineHeight: 1.8, splitRatio: 0.46 };
   }
 
   function loadSettings() {
@@ -1700,6 +1753,8 @@
     let saved = {};
     try { saved = JSON.parse(safeGet(SETTINGS_KEY) || '{}') || {}; } catch (e) { saved = {}; }
     const s = Object.assign({}, defaults, saved);
+    // 未显式选择过主题（或选择跟随系统）时，themeAuto 保持 true，后续跟随系统配色变化
+    s.themeAuto = saved.themeAuto === true || saved.theme === undefined;
     if (['light', 'dark', 'sepia'].indexOf(s.theme) === -1) s.theme = defaults.theme;
     if (['sans', 'serif'].indexOf(s.font) === -1) s.font = 'sans';
     s.fontSize = clamp(Number(s.fontSize) || 17, 14, 22);
@@ -1747,6 +1802,7 @@
 
   function toggleTheme() {
     state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
+    state.settings.themeAuto = false;
     saveSettings();
     applySettings();
   }
@@ -1977,8 +2033,8 @@
 
   function toggleSidebar() {
     if (state.focus) {
+      // 专注模式下点侧栏按钮：退出专注并恢复进入前的折叠状态（与 Esc / F 退出行为一致）
       toggleFocus(false);
-      setSidebarCollapsed(false);
       return;
     }
     setSidebarCollapsed(!state.sidebarCollapsed);
@@ -2230,6 +2286,7 @@
       const themeBtn = e.target.closest('[data-theme-opt]');
       if (themeBtn) {
         state.settings.theme = themeBtn.dataset.themeOpt;
+        state.settings.themeAuto = false;
         saveSettings();
         applySettings();
         return;
@@ -2262,6 +2319,23 @@
       applySettings();
       toast('已恢复默认设置');
     });
+
+    // 跟随系统浅色 / 深色（仅在用户未手动选过主题时生效）
+    try {
+      if (window.matchMedia) {
+        const mq = window.matchMedia('(prefers-color-scheme: dark)');
+        const onSchemeChange = (e) => {
+          if (!state.settings || !state.settings.themeAuto) return;
+          const next = e.matches ? 'dark' : 'light';
+          if (state.settings.theme === next) return;
+          state.settings.theme = next;
+          saveSettings();
+          applySettings();
+        };
+        if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onSchemeChange);
+        else if (typeof mq.addListener === 'function') mq.addListener(onSchemeChange);
+      }
+    } catch (e) { /* ignore */ }
 
     // 快捷键弹窗
     els.shortcutsClose.addEventListener('click', closeShortcuts);
@@ -2360,7 +2434,8 @@
     buildDocs();
     bindEvents();
     applySettings();
-    if (window.innerWidth < 900) setSidebarCollapsed(true);
+    // 与 CSS @media (max-width: 900px) 保持一致：≤900px 时侧栏为浮层抽屉，初始化即折叠
+    if (window.innerWidth <= 900) setSidebarCollapsed(true);
     else syncSidebarState();
     const lastId = safeGet(LAST_DOC_KEY);
     const last = state.docs.find((d) => d.id === lastId && d.kind === 'sample');
