@@ -41,8 +41,9 @@ temp/
 *.bak
 test-results/
 playwright-report/
-screenshots/
+/screenshots/
 .cache/
+.scannerwork/
 
 # 构建产物目录（统一产物出口，可整体删除后由 scripts/ 重新生成）
 release/

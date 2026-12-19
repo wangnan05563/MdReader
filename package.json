@@ -1,0 +1,19 @@
+{
+  "name": "mdreader",
+  "version": "20261220-005",
+  "private": true,
+  "description": "MdReader - 快速、优雅、本地优先的 Markdown 阅读器（纯静态、零依赖）",
+  "license": "MIT",
+  "scripts": {
+    "build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-package.ps1",
+    "publish:dry": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-release.ps1 -DryRun -Yes",
+    "verify": "node tests/verify.js",
+    "verify:extended": "node tests/verify-extended.js",
+    "verify:all": "node tests/verify.js && node tests/verify-extended.js",
+    "check:scripts": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-scripts.ps1",
+    "check:brand": "node scripts/check-brand-package.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

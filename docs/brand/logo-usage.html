@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>MdReader Logo 应用示例</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 800px; overflow: hidden; }
+  body { font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; background: #f4f5f9; color: #1f2328; padding: 34px 44px; }
+  .head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 20px; }
+  .head h1 { font-size: 24px; font-weight: 800; letter-spacing: .2px; }
+  .head span { font-size: 13px; color: #5f6673; }
+  .grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 18px; }
+  .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 14px; padding: 18px 20px; box-shadow: 0 6px 20px rgba(15, 23, 42, .06); }
+  .card h2 { font-size: 13px; font-weight: 700; color: #4338ca; letter-spacing: 1px; margin-bottom: 14px; text-transform: uppercase; }
+  .sizes { display: flex; align-items: flex-end; gap: 22px; padding: 8px 2px 2px; min-height: 236px; }
+  .sz { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .sz img { display: block; border-radius: 22%; }
+  .sz b { font-size: 11.5px; color: #5f6673; font-weight: 600; font-family: Consolas, monospace; }
+  .small-row { display: flex; align-items: center; gap: 26px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed #e5e7eb; }
+  .small-row .sz { gap: 4px; }
+
+  .scene { display: flex; flex-direction: column; gap: 12px; }
+  .scene-row { display: flex; gap: 12px; }
+  .scene-box { flex: 1; border-radius: 10px; padding: 12px; min-height: 104px; position: relative; overflow: hidden; }
+  .scene-box em { font-style: normal; position: absolute; left: 12px; top: 9px; font-size: 11px; letter-spacing: .4px; opacity: .75; }
+  .desktop { background: linear-gradient(135deg, #1e3a8a 0%, #4c1d95 55%, #831843 100%); color: #fff; }
+  .shortcut { position: absolute; left: 16px; bottom: 12px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+  .shortcut img { width: 46px; height: 46px; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,.35); }
+  .desktop .shortcut:nth-of-type(2) { left: 92px; opacity: .92; }
+  .taskbar { background: #171a24; color: #e8eaf2; display: flex; align-items: center; }
+  .tb-inner { position: absolute; left: 12px; right: 12px; bottom: 12px; height: 42px; border-radius: 9px; background: rgba(255,255,255,.07); display: flex; align-items: center; gap: 10px; padding: 0 10px; }
+  .tb-app { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 7px; background: rgba(255,255,255,.1); font-size: 11.5px; font-weight: 600; }
+  .tb-app img { width: 20px; height: 20px; border-radius: 5px; }
+  .tray { background: #1f2430; color: #d7dbef; display: flex; align-items: center; justify-content: flex-end; }
+  .tray-inner { position: absolute; right: 14px; bottom: 12px; display: flex; align-items: center; gap: 10px; font-size: 11px; opacity: .95; }
+  .tray-inner img { width: 18px; height: 18px; border-radius: 4px; }
+  .tray-inner .dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; }
+  .tab { background: #dfe3ee; display: flex; align-items: flex-end; }
+  .tab-inner { position: absolute; left: 12px; right: 12px; bottom: 0; height: 34px; border-radius: 9px 9px 0 0; background: #fff; display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 11.5px; color: #1f2328; box-shadow: 0 -1px 6px rgba(15,23,42,.08); }
+  .tab-inner img { width: 16px; height: 16px; }
+  .tab-inner .x { margin-left: auto; color: #8a90a0; font-size: 13px; }
+
+  .adaptive { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .bg-demo { border-radius: 10px; padding: 14px; display: flex; align-items: center; gap: 12px; height: 92px; }
+  .bg-demo img { width: 46px; height: 46px; }
+  .bg-demo .wm { font-weight: 800; font-size: 21px; letter-spacing: -.3px; }
+  .bg-demo .wm i { font-style: normal; }
+  .bg-light { background: #ffffff; border: 1px solid #e5e7eb; color: #1f2328; }
+  .bg-light .wm i { color: #4338ca; }
+  .bg-dark { background: #0f1115; color: #e8eaf2; }
+  .bg-dark .wm i { color: #b9b3ff; }
+  .bg-sepia { background: #f7f0e1; border: 1px solid #e4d8bf; color: #3b2f1e; }
+  .bg-sepia .wm i { color: #a35d1f; }
+  .variants { display: flex; gap: 12px; margin-top: 12px; }
+  .var { flex: 1; border-radius: 10px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; font-size: 11.5px; font-weight: 600; }
+  .var img { width: 38px; height: 38px; }
+  .var.on-light { background: #fff; border: 1px solid #e5e7eb; color: #5f6673; }
+  .var.on-dark { background: #0f1115; color: #9aa1b5; }
+  .var.on-dark img { filter: brightness(0) invert(1); opacity: .92; }
+  .var.on-gray { background: #dfe3ee; color: #475069; }
+
+  .foot { margin-top: 16px; display: flex; gap: 18px; font-size: 12px; color: #6b7280; }
+  .foot b { color: #1f2328; }
+  .sw { display: inline-flex; align-items: center; gap: 6px; }
+  .sw i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; border: 1px solid rgba(0,0,0,.08); }
+</style>
+</head>
+<body>
+  <div class="head">
+    <h1>MdReader Logo 应用示例</h1>
+    <span>矢量源 assets/logo/mdreader-logo.svg · 多尺寸 PNG 16–512 · ICO 六帧 · 单色 / 描边变体</span>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>多尺寸清晰度（256 → 16 px）</h2>
+      <div class="sizes">
+        <div class="sz"><img src="../../assets/logo/mdreader-256.png" width="150" height="150" alt="256"><b>256</b></div>
+        <div class="sz"><img src="../../assets/logo/mdreader-128.png" width="112" height="112" alt="128"><b>128</b></div>
+        <div class="sz"><img src="../../assets/logo/mdreader-64.png" width="76" height="76" alt="64"><b>64</b></div>
+        <div class="sz"><img src="../../assets/logo/mdreader-48.png" width="56" height="56" alt="48"><b>48</b></div>
+        <div class="sz"><img src="../../assets/logo/mdreader-32.png" width="38" height="38" alt="32"><b>32</b></div>
+        <div class="sz"><img src="../../assets/logo/mdreader-16.png" width="20" height="20" alt="16"><b>16</b></div>
+      </div>
+      <div class="small-row">
+        <div class="sz"><img src="../../assets/logo/mdreader-16.png" width="16" height="16" alt="16"><b>16 原始</b></div>
+        <div class="sz"><img src="../../assets/logo/mdreader-32.png" width="32" height="32" alt="32"><b>32 原始</b></div>
+        <div class="sz"><img src="../../assets/logo/mdreader-48.png" width="48" height="48" alt="48"><b>48 原始</b></div>
+        <div style="margin-left:auto;font-size:12px;color:#5f6673;line-height:1.6;max-width:280px">最小使用尺寸 <b>16 px</b>；四周安全区 ≥ 边长 × 0.25；不得拉伸、改色或添加描边投影。</div>
+      </div>
+    </div>
+
+    <div class="card scene">
+      <h2>系统场景模拟</h2>
+      <div class="scene-row">
+        <div class="scene-box desktop"><em>桌面快捷方式</em>
+          <div class="shortcut"><img src="../../assets/logo/mdreader-48.png" alt=""><span>MdReader</span></div>
+        </div>
+        <div class="scene-box tray"><em>系统托盘</em>
+          <div class="tray-inner"><span class="dot"></span><img src="../../assets/logo/mdreader-16.png" alt=""><span>MdReader · 已同步</span></div>
+        </div>
+      </div>
+      <div class="scene-row">
+        <div class="scene-box taskbar"><em>Windows 任务栏</em>
+          <div class="tb-inner"><div class="tb-app"><img src="../../assets/logo/mdreader-32.png" alt=""><span>MdReader</span></div></div>
+        </div>
+        <div class="scene-box tab"><em>浏览器标签页（favicon）</em>
+          <div class="tab-inner"><img src="../../assets/logo/mdreader-16.png" alt=""><span>MdReader — 本地优先的 Markdown 阅读器</span><span class="x">×</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h2>底色适配与变体</h2>
+    <div class="adaptive">
+      <div class="bg-demo bg-light"><img src="../../assets/logo/mdreader-logo.svg" alt=""><div class="wm">Md<i>Reader</i></div></div>
+      <div class="bg-demo bg-dark"><img src="../../assets/logo/mdreader-logo.svg" alt=""><div class="wm">Md<i>Reader</i></div></div>
+      <div class="bg-demo bg-sepia"><img src="../../assets/logo/mdreader-logo.svg" alt=""><div class="wm">Md<i>Reader</i></div></div>
+    </div>
+    <div class="variants">
+      <div class="var on-light"><img src="../../assets/logo/mdreader-logo-mono.svg" alt=""><span>单色版 · 浅底 / 单色印刷</span></div>
+      <div class="var on-dark"><img src="../../assets/logo/mdreader-logo-outline.svg" alt=""><span>描边版 · 深底反白示例</span></div>
+      <div class="var on-gray"><img src="../../assets/logo/mdreader-logo-outline.svg" alt=""><span>描边版 · 浅灰底 / 水印</span></div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span class="sw"><i style="background:#4f46e5"></i><b>#4f46e5</b> Indigo 600</span>
+    <span class="sw"><i style="background:#7c3aed"></i><b>#7c3aed</b> Violet 600</span>
+    <span class="sw"><i style="background:#4338ca"></i><b>#4338ca</b> Indigo 700</span>
+    <span class="sw"><i style="background:#1f2328"></i><b>#1f2328</b> Ink 900</span>
+    <span style="margin-left:auto">渐变 135° · 底板圆角 112/512 · 描边 46 / 32 等宽圆头</span>
+  </div>
+</body>
+</html>

@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>MdReader · GitHub 社交预览图（1280×640）</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    position: relative;
+    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    color: #f5f6ff;
+    background:
+      radial-gradient(680px 420px at 8% 0%, rgba(79, 70, 229, .55), transparent 70%),
+      radial-gradient(720px 480px at 100% 100%, rgba(124, 58, 237, .48), transparent 70%),
+      linear-gradient(135deg, #0b0d17 0%, #10122a 52%, #17123a 100%);
+  }
+  .grid {
+    position: absolute; inset: 0;
+    background-image: radial-gradient(rgba(255,255,255,.10) 1.2px, transparent 1.2px);
+    background-size: 34px 34px;
+    -webkit-mask-image: linear-gradient(120deg, rgba(0,0,0,.9), rgba(0,0,0,.25) 60%, rgba(0,0,0,.55));
+            mask-image: linear-gradient(120deg, rgba(0,0,0,.9), rgba(0,0,0,.25) 60%, rgba(0,0,0,.55));
+  }
+  .wrap { position: absolute; inset: 0; display: flex; align-items: center; gap: 56px; padding: 0 68px; }
+
+  /* ---------- 左：品牌区 ---------- */
+  .brand { width: 560px; flex: none; }
+  .brand-row { display: flex; align-items: center; gap: 26px; margin-bottom: 26px; }
+  .brand-row img { width: 124px; height: 124px; border-radius: 28px; box-shadow: 0 24px 60px rgba(79, 70, 229, .45), 0 4px 14px rgba(0, 0, 0, .45); display: block; }
+  .brand-name { font-size: 84px; font-weight: 800; letter-spacing: -1.5px; line-height: 1; }
+  .brand-name b { font-weight: 800; color: #b9b3ff; }
+  .brand-sub { margin-top: 10px; font-size: 21px; font-weight: 500; color: #c9cdf0; letter-spacing: .6px; }
+  .tagline { font-size: 30px; font-weight: 700; line-height: 1.42; letter-spacing: .3px; margin-bottom: 14px; }
+  .tagline em { font-style: normal; color: #a5b4fc; }
+  .desc { font-size: 19px; line-height: 1.6; color: #a9afd4; margin-bottom: 26px; }
+
+  .chips { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; margin-bottom: 30px; }
+  .chip {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px 14px; border-radius: 12px;
+    font-size: 16.5px; font-weight: 600; color: #e4e6ff;
+    background: rgba(255, 255, 255, .065);
+    border: 1px solid rgba(255, 255, 255, .11);
+  }
+  .chip i { width: 9px; height: 9px; border-radius: 3px; flex: none; }
+  .chip:nth-child(1) i { background: #818cf8; }
+  .chip:nth-child(2) i { background: #a78bfa; }
+  .chip:nth-child(3) i { background: #38bdf8; }
+  .chip:nth-child(4) i { background: #34d399; }
+  .chip:nth-child(5) i { background: #fbbf24; }
+  .chip:nth-child(6) i { background: #fb7185; }
+
+  .repo {
+    display: inline-flex; align-items: center; gap: 12px;
+    padding: 11px 18px; border-radius: 999px;
+    background: rgba(15, 17, 21, .55);
+    border: 1px solid rgba(255, 255, 255, .16);
+    font-family: Consolas, "Cascadia Mono", "SF Mono", Menlo, monospace;
+    font-size: 18px; color: #dfe3ff; letter-spacing: .2px;
+  }
+  .repo i { width: 10px; height: 10px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 4px rgba(52, 211, 153, .22); flex: none; }
+
+  /* ---------- 右：应用示意窗口 ---------- */
+  .mock {
+    flex: 1; height: 476px;
+    border-radius: 20px;
+    background: #12141c;
+    border: 1px solid rgba(255, 255, 255, .13);
+    box-shadow: 0 44px 90px rgba(0, 0, 0, .55), 0 0 0 1px rgba(0, 0, 0, .4), 0 0 120px rgba(99, 102, 241, .22);
+    overflow: hidden;
+    display: flex; flex-direction: column;
+    transform: perspective(1600px) rotateY(-4deg) rotateX(1.4deg);
+    transform-origin: center right;
+  }
+  .mock-top { height: 46px; display: flex; align-items: center; gap: 8px; padding: 0 16px; background: #171a24; border-bottom: 1px solid rgba(255,255,255,.08); flex: none; }
+  .dots { display: flex; gap: 7px; margin-right: 10px; }
+  .dots span { width: 11px; height: 11px; border-radius: 50%; }
+  .dots span:nth-child(1) { background: #ff5f57; }
+  .dots span:nth-child(2) { background: #febc2e; }
+  .dots span:nth-child(3) { background: #28c840; }
+  .mock-title { font-size: 14px; color: #aeb4d6; font-weight: 600; }
+  .mock-modes { margin-left: auto; display: flex; gap: 4px; background: #0f1118; padding: 3px; border-radius: 8px; }
+  .mock-modes span { font-size: 12px; padding: 4px 11px; border-radius: 6px; color: #8b90b3; font-weight: 600; }
+  .mock-modes span.on { background: #4f46e5; color: #fff; }
+  .mock-body { flex: 1; display: flex; min-height: 0; }
+  .mock-side { width: 148px; flex: none; background: #0f1118; border-right: 1px solid rgba(255,255,255,.07); padding: 14px 12px; }
+  .side-label { font-size: 10.5px; letter-spacing: 1.4px; color: #6c7194; font-weight: 700; margin-bottom: 8px; }
+  .side-item { font-size: 12.5px; color: #a9afd4; padding: 6px 8px; border-radius: 6px; margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .side-item.on { background: rgba(79, 70, 229, .28); color: #e6e8ff; font-weight: 600; }
+  .side-gap { height: 16px; }
+  .side-toc { font-size: 11.5px; color: #7d83a8; padding: 4px 8px; border-left: 2px solid rgba(255,255,255,.1); margin-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .side-toc.on { color: #c7cbff; border-left-color: #818cf8; }
+
+  .mock-main { flex: 1; padding: 22px 26px; min-width: 0; background: linear-gradient(180deg, #141724, #10121c); }
+  .doc-h1 { font-size: 25px; font-weight: 800; color: #f2f3ff; letter-spacing: .2px; margin-bottom: 6px; }
+  .doc-h1 span { color: #8b93ff; margin-right: 8px; }
+  .doc-meta { font-size: 12px; color: #737a9f; margin-bottom: 16px; }
+  .ln { height: 9px; border-radius: 5px; background: rgba(255,255,255,.13); margin-bottom: 9px; }
+  .ln.w92 { width: 92%; } .ln.w80 { width: 80%; } .ln.w64 { width: 64%; } .ln.w48 { width: 48%; }
+  .doc-h2 { font-size: 16px; font-weight: 700; color: #dfe2ff; margin: 16px 0 10px; display: flex; align-items: center; gap: 8px; }
+  .doc-h2::before { content: ""; width: 4px; height: 15px; border-radius: 2px; background: #818cf8; }
+  .quote { border-left: 3px solid #818cf8; background: rgba(129, 140, 248, .10); border-radius: 0 8px 8px 0; padding: 10px 14px; margin: 4px 0 14px; }
+  .quote .ln { background: rgba(199, 203, 255, .35); margin-bottom: 7px; }
+  .quote .ln:last-child { margin-bottom: 0; }
+
+  .code { background: #0b0e17; border: 1px solid rgba(255,255,255,.08); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; position: relative; }
+  .code-bar { display: flex; gap: 6px; margin-bottom: 9px; align-items: center; }
+  .code-bar b { font-size: 10.5px; color: #7c83a8; font-weight: 600; letter-spacing: .6px; text-transform: uppercase; margin-right: auto; }
+  .code-bar span { width: 26px; height: 10px; border-radius: 5px; background: rgba(255,255,255,.12); }
+  .code pre { font-family: Consolas, "Cascadia Mono", Menlo, monospace; font-size: 12.5px; line-height: 1.62; color: #c9cff5; }
+  .code .k { color: #c792ea; } .code .s { color: #9ece6a; } .code .c { color: #6b7394; } .code .f { color: #82aaff; }
+
+  .tbl { width: 100%; border-collapse: collapse; font-size: 12px; color: #b9bedf; }
+  .tbl th { text-align: left; color: #8f96bd; font-weight: 700; padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,.14); }
+  .tbl td { padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,.07); }
+  .tbl td:last-child { color: #86efac; font-weight: 600; }
+
+  .status {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 34px;
+    display: flex; align-items: center; gap: 22px; padding: 0 68px;
+    font-size: 13.5px; color: #7f86ab; letter-spacing: .3px;
+    background: linear-gradient(180deg, transparent, rgba(5, 6, 12, .55));
+  }
+  .status b { color: #aeb4d8; font-weight: 600; }
+</style>
+</head>
+<body>
+  <div class="grid"></div>
+  <div class="wrap">
+    <div class="brand">
+      <div class="brand-row">
+        <img src="../logo/mdreader-logo.svg" alt="MdReader">
+        <div>
+          <div class="brand-name">Md<b>Reader</b></div>
+          <div class="brand-sub">本地优先 · 零依赖 · 打开即读</div>
+        </div>
+      </div>
+      <div class="tagline">一个 HTML 文件，装下你的<br><em>Markdown 阅读与编辑</em>工作台</div>
+      <div class="desc">无需安装、无需联网、不上传任何内容；双击打开，立即阅读与编辑本地文档。</div>
+      <div class="chips">
+        <div class="chip"><i></i>实时预览与滚动同步</div>
+        <div class="chip"><i></i>侧栏大纲 · 全文搜索</div>
+        <div class="chip"><i></i>三套主题 · 阅读设置</div>
+        <div class="chip"><i></i>导出 HTML · MD · PDF</div>
+        <div class="chip"><i></i>编辑工具栏 · 快捷键</div>
+        <div class="chip"><i></i>示例文档 · 草稿隔离</div>
+      </div>
+      <div class="repo"><i></i>github.com/wangnan05563/MdReader</div>
+    </div>
+
+    <div class="mock">
+      <div class="mock-top">
+        <div class="dots"><span></span><span></span><span></span></div>
+        <div class="mock-title">README.md</div>
+        <div class="mock-modes"><span>阅读</span><span class="on">分屏</span><span>编辑</span></div>
+      </div>
+      <div class="mock-body">
+        <div class="mock-side">
+          <div class="side-label">文档</div>
+          <div class="side-item on">README.md</div>
+          <div class="side-item">使用指南.md</div>
+          <div class="side-item">语法示例.md</div>
+          <div class="side-gap"></div>
+          <div class="side-label">大纲</div>
+          <div class="side-toc on">MdReader 是什么</div>
+          <div class="side-toc">核心特性</div>
+          <div class="side-toc">快速开始</div>
+          <div class="side-toc">快捷键</div>
+          <div class="side-toc">隐私承诺</div>
+        </div>
+        <div class="mock-main">
+          <div class="doc-h1"><span>#</span>MdReader</div>
+          <div class="doc-meta">约 1,860 字 · 预计阅读 5 分钟 · 本地打开</div>
+          <div class="ln w92"></div>
+          <div class="ln w80"></div>
+          <div class="ln w64"></div>
+          <div class="doc-h2">核心特性</div>
+          <div class="quote">
+            <div class="ln w80"></div>
+            <div class="ln w48"></div>
+          </div>
+          <div class="code">
+            <div class="code-bar"><b>markdown</b><span></span><span></span></div>
+            <pre><span class="c"># 三套主题，一键切换</span>
+<span class="k">const</span> theme = <span class="f">MdReader</span>.<span class="f">setTheme</span>(<span class="s">'sepia'</span>);</pre>
+          </div>
+          <table class="tbl">
+            <tr><th>能力</th><th>说明</th><th>状态</th></tr>
+            <tr><td>实时预览</td><td>编辑即渲染，分屏滚动同步</td><td>已完成</td></tr>
+            <tr><td>导出</td><td>Markdown / 独立 HTML / 打印</td><td>已完成</td></tr>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="status">
+    <b>MdReader v1.1</b><span>31 项自动化回归全部通过</span><span>零第三方依赖</span><span>数据只留在本机</span>
+  </div>
+</body>
+</html>

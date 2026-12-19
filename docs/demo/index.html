@@ -4,21 +4,26 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="MdReader —— 快速、优雅、本地优先的 Markdown 阅读器（可交互 DEMO）">
+  <meta name="theme-color" content="#4f46e5">
+  <meta name="mdreader-version" content="1.1.0">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect x='16' y='16' width='480' height='480' rx='112' fill='%234f46e5'/%3E%3Cpath d='M140 314V160L256 288L372 160V314' fill='none' stroke='%23fff' stroke-width='46' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M200 352L256 404L312 352' fill='none' stroke='%23fff' stroke-width='32' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <title>MdReader · 快速 Markdown 阅读器</title>
   <script>
-    // 首屏渲染前应用已保存的主题，避免主题闪烁（localStorage 不可用时保持默认浅色）
+    // 首屏渲染前应用已保存的主题，避免主题闪烁（localStorage 不可用时回退到系统配色）
     (function () {
+      var root = document.documentElement;
+      var prefersDark = !!(globalThis.matchMedia && globalThis.matchMedia('(prefers-color-scheme: dark)').matches);
+      var fallback = prefersDark ? 'dark' : 'light';
       try {
         var raw = localStorage.getItem('mdreader.settings');
         var saved = raw ? JSON.parse(raw) : {};
-        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
         // 未手动选过主题（themeAuto）时跟随系统配色，与 app.js 的 loadSettings 保持一致
-        var theme = saved.themeAuto === true || saved.theme === undefined
-          ? (prefersDark ? 'dark' : 'light')
-          : saved.theme;
-        if (['light', 'dark', 'sepia'].indexOf(theme) === -1) theme = prefersDark ? 'dark' : 'light';
-        document.documentElement.setAttribute('data-theme', theme);
-      } catch (e) { /* ignore */ }
+        var theme = saved.themeAuto === true || saved.theme === undefined ? fallback : saved.theme;
+        if (!['light', 'dark', 'sepia'].includes(theme)) theme = fallback;
+        root.dataset.theme = theme;
+      } catch {
+        root.dataset.theme = fallback;
+      }
     })();
   </script>
   <link rel="stylesheet" href="styles.css">
@@ -32,54 +37,60 @@
     <!-- ===== 顶栏 ===== -->
     <header class="app-bar">
       <div class="bar-left">
-        <button class="icon-btn" id="btnToggleSidebar" type="button" title="切换侧栏 (Ctrl + \)" aria-label="切换侧栏" aria-expanded="true">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+        <button class="icon-btn" id="btnToggleSidebar" type="button" data-tooltip="切换侧栏|显示或隐藏左侧的文档与大纲栏 (Ctrl + \)" aria-label="切换侧栏" aria-expanded="true">
+          <span class="ico" data-icon="panelLeft"></span>
         </button>
-        <button class="brand" id="brandHome" type="button" title="返回欢迎页">
-          <span class="brand-mark" aria-hidden="true">M<span class="brand-caret">↓</span></span>
+        <button class="brand" id="brandHome" type="button" data-tooltip="返回欢迎页|回到内置的欢迎文档" aria-label="MdReader 首页">
+          <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 512 512"><path d="M140 314V160L256 288L372 160V314" fill="none" stroke="currentColor" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/><path d="M200 352L256 404L312 352" fill="none" stroke="currentColor" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
           <span class="brand-name">MdReader</span>
         </button>
         <span class="doc-title" id="docTitle">欢迎使用 MdReader</span>
         <span class="dirty-dot" id="dirtyDot" title="草稿待保存" hidden></span>
       </div>
 
-      <div class="mode-switch" role="group" aria-label="视图模式">
-        <button class="mode-btn active" type="button" aria-pressed="true" data-mode="read" title="阅读模式 (Alt + 1)">阅读</button>
-        <button class="mode-btn" type="button" aria-pressed="false" data-mode="split" title="分屏模式 (Alt + 2)">分屏</button>
-        <button class="mode-btn" type="button" aria-pressed="false" data-mode="edit" title="编辑模式 (Alt + 3)">编辑</button>
-      </div>
+      <fieldset class="mode-switch" aria-label="视图模式">
+        <button class="mode-btn active" type="button" aria-pressed="true" data-mode="read" data-tooltip="阅读模式|只显示排版后的预览，适合沉浸阅读 (Alt + 1)">阅读</button>
+        <button class="mode-btn" type="button" aria-pressed="false" data-mode="split" data-tooltip="分屏模式|左侧编辑源码，右侧实时预览 (Alt + 2)">分屏</button>
+        <button class="mode-btn" type="button" aria-pressed="false" data-mode="edit" data-tooltip="编辑模式|只显示 Markdown 源码编辑器 (Alt + 3)">编辑</button>
+      </fieldset>
 
       <div class="bar-right">
-        <button class="icon-btn" id="btnOpen" type="button" title="打开本地文件 (Ctrl + O)" aria-label="打开本地文件">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <button class="icon-btn" id="btnOpen" type="button" data-tooltip="打开文件|打开本地 Markdown 文件 (Ctrl + O)，也可以直接把文件拖进窗口" aria-label="打开本地文件">
+          <span class="ico" data-icon="folderOpen"></span>
         </button>
-        <button class="icon-btn" id="btnSearch" type="button" title="文内搜索 (Ctrl + F 或 /)" aria-label="文内搜索">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <button class="icon-btn" id="btnSearch" type="button" data-tooltip="文内搜索|在当前文档中查找关键词 (Ctrl + F 或 /)" aria-label="文内搜索">
+          <span class="ico" data-icon="search"></span>
         </button>
-        <button class="icon-btn" id="btnFocus" type="button" title="专注模式 (F)" aria-label="专注模式" aria-pressed="false">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+        <button class="icon-btn" id="btnFocus" type="button" data-tooltip="专注模式|收起侧栏与多余界面，只留正文 (F)" aria-label="专注模式" aria-pressed="false">
+          <span class="ico" data-icon="scan"></span>
         </button>
         <div class="menu-wrap">
-          <button class="btn ghost" id="btnExport" type="button" aria-haspopup="menu" aria-expanded="false" title="导出当前文档">
+          <button class="btn ghost" id="btnExport" type="button" aria-haspopup="menu" aria-expanded="false" data-tooltip="导出|下载 Markdown、导出独立 HTML、打印为 PDF 或复制全文">
             导出
-            <svg viewBox="0 0 24 24" class="caret" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            <span class="ico caret" data-icon="chevronDown"></span>
           </button>
           <div class="menu" id="exportMenu" role="menu" hidden>
-            <button class="menu-item" type="button" role="menuitem" data-export="md">下载 Markdown（.md）</button>
-            <button class="menu-item" type="button" role="menuitem" data-export="html">导出独立 HTML</button>
-            <button class="menu-item" type="button" role="menuitem" data-export="print">打印 / 另存为 PDF</button>
+            <button class="menu-item" type="button" role="menuitem" data-export="md"><span class="ico" data-icon="fileText"></span>下载 Markdown（.md）</button>
+            <button class="menu-item" type="button" role="menuitem" data-export="html"><span class="ico" data-icon="codeXml"></span>导出独立 HTML</button>
+            <button class="menu-item" type="button" role="menuitem" data-export="print"><span class="ico" data-icon="printer"></span>打印 / 另存为 PDF</button>
             <div class="menu-sep"></div>
-            <button class="menu-item" type="button" role="menuitem" data-export="copy">复制 Markdown 全文</button>
+            <button class="menu-item" type="button" role="menuitem" data-export="copy"><span class="ico" data-icon="copy"></span>复制 Markdown 全文</button>
           </div>
         </div>
-        <button class="icon-btn" id="btnTheme" type="button" title="切换浅色 / 深色主题" aria-label="切换主题">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        <button class="icon-btn" id="btnTheme" type="button" data-tooltip="切换主题|在浅色与深色之间切换；护眼等更多外观在阅读设置中调整" aria-label="切换主题">
+          <span class="ico" data-icon="moon"></span>
         </button>
-        <button class="icon-btn" id="btnSettings" type="button" title="阅读设置" aria-label="阅读设置" aria-haspopup="dialog" aria-expanded="false" aria-controls="settingsPanel">
-          <span class="aa-icon" aria-hidden="true">Aa</span>
+        <button class="icon-btn" id="btnSettings" type="button" data-tooltip="阅读设置|调整主题、字体、字号、行宽、行高与关闭窗口行为" aria-label="阅读设置" aria-haspopup="dialog" aria-expanded="false" aria-controls="settingsPanel">
+          <span class="ico" data-icon="slidersHorizontal"></span>
         </button>
-        <button class="icon-btn" id="btnShortcuts" type="button" title="快捷键 (?)" aria-label="快捷键" aria-haspopup="dialog" aria-controls="shortcutsModal">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.8 2.8 0 0 1 5.5.9c0 1.8-2.7 2.2-2.7 4"/><line x1="12" y1="17.2" x2="12" y2="17.3"/></svg>
+        <button class="icon-btn" id="btnAbout" type="button" data-tooltip="关于 MdReader|查看版本信息、项目地址并检查更新" aria-label="关于 MdReader" aria-haspopup="dialog" aria-controls="aboutModal">
+          <span class="ico" data-icon="info"></span>
+        </button>
+        <button class="icon-btn" id="btnShortcuts" type="button" data-tooltip="快捷键|查看全部键盘快捷键 (?)" aria-label="快捷键" aria-haspopup="dialog" aria-controls="shortcutsModal">
+          <span class="ico" data-icon="circleQuestionMark"></span>
+        </button>
+        <button class="icon-btn" id="btnCloseApp" type="button" data-tooltip="关闭|关闭 MdReader 窗口：最小化到托盘或直接退出" aria-label="关闭 MdReader">
+          <span class="ico" data-icon="x"></span>
         </button>
       </div>
     </header>
@@ -92,9 +103,9 @@
         <div class="side-section doc-section">
           <div class="side-head">
             <span>文档</span>
-            <button class="mini-btn" id="btnSideOpen" type="button" title="打开本地文件 (Ctrl + O)">打开</button>
+            <button class="mini-btn" id="btnSideOpen" type="button" data-tooltip="打开文件|打开本地 Markdown 文件 (Ctrl + O)">打开</button>
           </div>
-          <div class="doc-list" id="docList" role="list"></div>
+          <ul class="doc-list" id="docList"></ul>
         </div>
         <div class="side-section toc-section">
           <div class="side-head">
@@ -110,33 +121,33 @@
         <!-- 编辑面板 -->
         <section class="pane editor-pane" id="editorPane" aria-label="Markdown 编辑器">
           <div class="editor-toolbar" id="editorToolbar" role="toolbar" aria-label="格式工具栏">
-            <button class="tool-btn" type="button" data-action="h1" title="一级标题">H1</button>
-            <button class="tool-btn" type="button" data-action="h2" title="二级标题">H2</button>
-            <button class="tool-btn" type="button" data-action="h3" title="三级标题">H3</button>
+            <button class="tool-btn" type="button" data-action="h1" data-tooltip="一级标题|插入或切换为一级标题（#）" aria-label="一级标题"><span class="ico" data-icon="heading1"></span></button>
+            <button class="tool-btn" type="button" data-action="h2" data-tooltip="二级标题|插入或切换为二级标题（##）" aria-label="二级标题"><span class="ico" data-icon="heading2"></span></button>
+            <button class="tool-btn" type="button" data-action="h3" data-tooltip="三级标题|插入或切换为三级标题（###）" aria-label="三级标题"><span class="ico" data-icon="heading3"></span></button>
             <span class="tool-sep" aria-hidden="true"></span>
-            <button class="tool-btn" type="button" data-action="bold" title="加粗 (Ctrl + B)"><b>B</b></button>
-            <button class="tool-btn" type="button" data-action="italic" title="斜体 (Ctrl + I)"><i>I</i></button>
-            <button class="tool-btn" type="button" data-action="strike" title="删除线"><s>S</s></button>
-            <button class="tool-btn mono" type="button" data-action="code" title="行内代码">&lt;/&gt;</button>
+            <button class="tool-btn" type="button" data-action="bold" data-tooltip="加粗|用 ** 包裹选中文本 (Ctrl + B)" aria-label="加粗"><span class="ico" data-icon="bold"></span></button>
+            <button class="tool-btn" type="button" data-action="italic" data-tooltip="斜体|用 * 包裹选中文本 (Ctrl + I)" aria-label="斜体"><span class="ico" data-icon="italic"></span></button>
+            <button class="tool-btn" type="button" data-action="strike" data-tooltip="删除线|为选中文本添加 ~~删除线~~" aria-label="删除线"><span class="ico" data-icon="strikethrough"></span></button>
+            <button class="tool-btn mono" type="button" data-action="code" data-tooltip="行内代码|用 ` 包裹选中文本" aria-label="行内代码"><span class="ico" data-icon="code"></span></button>
             <span class="tool-sep" aria-hidden="true"></span>
-            <button class="tool-btn" type="button" data-action="quote" title="引用">引用</button>
-            <button class="tool-btn" type="button" data-action="ul" title="无序列表">无序</button>
-            <button class="tool-btn" type="button" data-action="ol" title="有序列表">有序</button>
-            <button class="tool-btn" type="button" data-action="task" title="任务列表">任务</button>
+            <button class="tool-btn" type="button" data-action="quote" data-tooltip="引用|把当前行变成引用块（&gt;）" aria-label="引用"><span class="ico" data-icon="textQuote"></span></button>
+            <button class="tool-btn" type="button" data-action="ul" data-tooltip="无序列表|以 - 开头创建列表项" aria-label="无序列表"><span class="ico" data-icon="list"></span></button>
+            <button class="tool-btn" type="button" data-action="ol" data-tooltip="有序列表|以 1. 开头创建编号列表" aria-label="有序列表"><span class="ico" data-icon="listOrdered"></span></button>
+            <button class="tool-btn" type="button" data-action="task" data-tooltip="任务列表|创建可勾选的 - [ ] 待办项" aria-label="任务列表"><span class="ico" data-icon="listChecks"></span></button>
             <span class="tool-sep" aria-hidden="true"></span>
-            <button class="tool-btn" type="button" data-action="link" title="链接 (Ctrl + K)">链接</button>
-            <button class="tool-btn" type="button" data-action="codeblock" title="代码块">代码块</button>
-            <button class="tool-btn" type="button" data-action="table" title="插入表格">表格</button>
-            <button class="tool-btn" type="button" data-action="hr" title="分割线">分割线</button>
+            <button class="tool-btn" type="button" data-action="link" data-tooltip="链接|为选中文本插入 [文字](链接) (Ctrl + K)" aria-label="链接"><span class="ico" data-icon="link"></span></button>
+            <button class="tool-btn" type="button" data-action="codeblock" data-tooltip="代码块|插入 ``` 围栏代码块" aria-label="代码块"><span class="ico" data-icon="squareCode"></span></button>
+            <button class="tool-btn" type="button" data-action="table" data-tooltip="表格|插入 3×3 的 Markdown 表格" aria-label="表格"><span class="ico" data-icon="table"></span></button>
+            <button class="tool-btn" type="button" data-action="hr" data-tooltip="分割线|插入 --- 水平分割线" aria-label="分割线"><span class="ico" data-icon="minus"></span></button>
             <span class="tool-sep" aria-hidden="true"></span>
-            <button class="tool-btn accent" type="button" data-action="format" title="整理 Markdown 格式（标题空行、行尾空白、连续空行）">整理格式</button>
+            <button class="tool-btn accent" type="button" data-action="format" data-tooltip="整理格式|统一标题空行、去除行尾空白、合并连续空行" aria-label="整理格式"><span class="ico" data-icon="wandSparkles"></span></button>
           </div>
           <div class="editor-wrap">
             <textarea id="editor" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Markdown 源码编辑器" placeholder="在这里输入 Markdown…"></textarea>
           </div>
         </section>
 
-        <div class="pane-resizer" id="paneResizer" role="separator" aria-orientation="vertical" aria-label="调整编辑与预览宽度" aria-valuemin="28" aria-valuemax="72" aria-valuenow="46" tabindex="0" title="拖动或按左右方向键调整分屏比例（双击恢复默认）"></div>
+        <div class="pane-resizer" id="paneResizer" role="separator" aria-orientation="vertical" aria-label="调整编辑与预览宽度" aria-valuemin="28" aria-valuemax="72" aria-valuenow="46" tabindex="0" data-tooltip="调整分屏比例|拖动，或按左右方向键微调；双击恢复默认 46%"></div>
 
         <!-- 阅读面板 -->
         <section class="pane preview-pane" id="previewPane" aria-label="阅读视图">
@@ -147,17 +158,17 @@
 
         <!-- 文内搜索浮层 -->
         <div class="search-bar" id="searchBar" hidden role="search">
-          <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span class="ico search-icon" data-icon="search" aria-hidden="true"></span>
           <input id="searchInput" type="text" placeholder="在文档中查找…" autocomplete="off" spellcheck="false" aria-label="搜索关键词">
           <span class="search-count" id="searchCount" aria-live="polite">0/0</span>
-          <button class="icon-btn sm" id="searchPrev" type="button" title="上一处 (Shift + Enter)" aria-label="上一处">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>
+          <button class="icon-btn sm" id="searchPrev" type="button" data-tooltip="上一处|跳转到上一个匹配项 (Shift + Enter)" aria-label="上一处">
+            <span class="ico" data-icon="chevronUp"></span>
           </button>
-          <button class="icon-btn sm" id="searchNext" type="button" title="下一处 (Enter)" aria-label="下一处">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          <button class="icon-btn sm" id="searchNext" type="button" data-tooltip="下一处|跳转到下一个匹配项 (Enter)" aria-label="下一处">
+            <span class="ico" data-icon="chevronDown"></span>
           </button>
-          <button class="icon-btn sm" id="searchClose" type="button" title="关闭 (Esc)" aria-label="关闭搜索">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          <button class="icon-btn sm" id="searchClose" type="button" data-tooltip="关闭搜索|结束查找并清除高亮 (Esc)" aria-label="关闭搜索">
+            <span class="ico" data-icon="x"></span>
           </button>
         </div>
 
@@ -186,8 +197,8 @@
   <aside class="settings-panel" id="settingsPanel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" aria-hidden="true" inert>
     <div class="settings-head">
       <h2 id="settingsTitle">阅读设置</h2>
-      <button class="icon-btn sm" id="settingsClose" type="button" title="关闭" aria-label="关闭设置">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      <button class="icon-btn sm" id="settingsClose" type="button" data-tooltip="关闭设置|关闭阅读设置面板 (Esc)" aria-label="关闭设置">
+        <span class="ico" data-icon="x"></span>
       </button>
     </div>
     <div class="settings-body">
@@ -226,8 +237,22 @@
         <div class="range-hints"><span>紧凑</span><span>宽松</span></div>
       </div>
 
+      <div class="setting-group">
+        <div class="setting-label"><span id="closeBehaviorLabel">关闭窗口行为</span></div>
+        <fieldset class="seg-options cols-2" id="closeActionOptions" aria-labelledby="closeBehaviorLabel">
+          <button class="seg-option" type="button" data-close-action-opt="minimize_to_tray" aria-pressed="true"><span class="ico" data-icon="minimize2"></span>最小化到托盘</button>
+          <button class="seg-option" type="button" data-close-action-opt="exit_app" aria-pressed="false"><span class="ico" data-icon="power"></span>直接退出</button>
+        </fieldset>
+        <label class="check-row" for="rememberChoiceToggle">
+          <input type="checkbox" id="rememberChoiceToggle">
+          <span>记住我的选择，下次点击关闭不再询问</span>
+        </label>
+        <p class="settings-note">点击右上角关闭按钮时按此行为执行。演示版用右下角的托盘浮标模拟“最小化到托盘”，用退出遮罩模拟“直接退出”；选择仅保存在本机。</p>
+      </div>
+
       <div class="settings-foot">
-        <button class="btn block" id="btnResetSettings" type="button">恢复默认设置</button>
+        <button class="btn block" id="btnOpenAbout" type="button" data-tooltip="关于 MdReader|查看版本信息、项目地址并检查更新"><span class="ico" data-icon="info"></span>关于 MdReader</button>
+        <button class="btn block" id="btnResetSettings" type="button" data-tooltip="恢复默认|把主题、字体、字号、行宽、行高与分屏比例恢复为默认值">恢复默认设置</button>
         <p class="settings-tip">所有设置与草稿仅保存在浏览器本地（localStorage），不会上传到任何服务器。</p>
       </div>
     </div>
@@ -239,12 +264,12 @@
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle">
       <div class="modal-head">
         <h2 id="shortcutsTitle">快捷键</h2>
-        <button class="icon-btn sm" id="shortcutsClose" type="button" title="关闭 (Esc)" aria-label="关闭">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <button class="icon-btn sm" id="shortcutsClose" type="button" data-tooltip="关闭|关闭快捷键面板 (Esc)" aria-label="关闭">
+          <span class="ico" data-icon="x"></span>
         </button>
       </div>
       <div class="shortcut-list">
-        <div class="shortcut-group" role="group" aria-labelledby="shortcutGroupRead">
+        <section class="shortcut-group" aria-labelledby="shortcutGroupRead">
           <h3 class="shortcut-group-title" id="shortcutGroupRead">阅读</h3>
           <div class="shortcut-row"><span>文内搜索</span><span><kbd>Ctrl</kbd> + <kbd>F</kbd> 或 <kbd>/</kbd></span></div>
           <div class="shortcut-row"><span>阅读 ↔ 分屏切换</span><span><kbd>Ctrl</kbd> + <kbd>E</kbd></span></div>
@@ -253,17 +278,103 @@
           <div class="shortcut-row"><span>专注模式</span><span><kbd>F</kbd></span></div>
           <div class="shortcut-row"><span>快捷键面板</span><span><kbd>?</kbd></span></div>
           <div class="shortcut-row"><span>关闭弹层 / 搜索</span><span><kbd>Esc</kbd></span></div>
-        </div>
-        <div class="shortcut-group" role="group" aria-labelledby="shortcutGroupEdit">
+        </section>
+        <section class="shortcut-group" aria-labelledby="shortcutGroupEdit">
           <h3 class="shortcut-group-title" id="shortcutGroupEdit">编辑</h3>
           <div class="shortcut-row"><span>加粗 / 斜体 / 链接（编辑区内）</span><span><kbd>Ctrl</kbd> + <kbd>B</kbd> / <kbd>I</kbd> / <kbd>K</kbd></span></div>
-        </div>
-        <div class="shortcut-group" role="group" aria-labelledby="shortcutGroupFile">
+        </section>
+        <section class="shortcut-group" aria-labelledby="shortcutGroupFile">
           <h3 class="shortcut-group-title" id="shortcutGroupFile">文件</h3>
           <div class="shortcut-row"><span>打开本地文件</span><span><kbd>Ctrl</kbd> + <kbd>O</kbd></span></div>
           <div class="shortcut-row"><span>下载 Markdown</span><span><kbd>Ctrl</kbd> + <kbd>S</kbd></span></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 关闭窗口选择弹窗 ===== -->
+  <div class="modal" id="closeModal" hidden>
+    <div class="modal-backdrop" data-close-close-modal="closeModal"></div>
+    <div class="modal-card close-card" role="alertdialog" aria-modal="true" aria-labelledby="closeTitle" aria-describedby="closeDesc">
+      <div class="modal-head">
+        <h2 id="closeTitle">关闭 MdReader</h2>
+        <button class="icon-btn sm" type="button" data-close-close-modal="closeModal" data-tooltip="取消|关闭本对话框，回到文档 (Esc)" aria-label="取消">
+          <span class="ico" data-icon="x"></span>
+        </button>
+      </div>
+      <p class="close-desc" id="closeDesc">要如何关闭窗口？选择「最小化到托盘」后 MdReader 会留在后台，随时可以从右下角托盘恢复；选择「直接关闭」则立即退出。</p>
+      <div class="close-options">
+        <button class="close-option" id="closeChoiceTray" type="button" data-tooltip="最小化到托盘|隐藏窗口并保留在后台，点击右下角托盘浮标即可恢复">
+          <span class="ico close-option-ico" data-icon="minimize2"></span>
+          <span class="close-option-text"><strong>最小化到托盘</strong><small>隐藏窗口，留在后台，随时恢复</small></span>
+        </button>
+        <button class="close-option" id="closeChoiceExit" type="button" data-tooltip="直接关闭|立即退出 MdReader，下次需要重新打开">
+          <span class="ico close-option-ico" data-icon="power"></span>
+          <span class="close-option-text"><strong>直接关闭</strong><small>立即退出应用，结束本次阅读</small></span>
+        </button>
+      </div>
+      <label class="check-row" for="closeRemember">
+        <input type="checkbox" id="closeRemember">
+        <span>记住此选择，下次不再提示</span>
+      </label>
+      <div class="close-foot">
+        <button class="btn ghost block" id="closeCancel" type="button">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 关于 MdReader 与版本更新 ===== -->
+  <div class="modal" id="aboutModal" hidden>
+    <div class="modal-backdrop" data-close-about="aboutModal"></div>
+    <div class="modal-card about-card" role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
+      <div class="modal-head">
+        <h2 id="aboutTitle">关于 MdReader</h2>
+        <button class="icon-btn sm" id="aboutClose" type="button" data-tooltip="关闭|关闭关于窗口 (Esc)" aria-label="关闭">
+          <span class="ico" data-icon="x"></span>
+        </button>
+      </div>
+
+      <div class="about-hero">
+        <span class="about-logo" aria-hidden="true"><svg viewBox="0 0 512 512"><path d="M140 314V160L256 288L372 160V314" fill="none" stroke="currentColor" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/><path d="M200 352L256 404L312 352" fill="none" stroke="currentColor" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <div class="about-hero-text">
+          <div class="about-name">MdReader <span class="about-version" id="aboutVersion">v1.1.0</span></div>
+          <p class="about-tagline">快速、优雅、本地优先的 Markdown 阅读器。打开即读，顺手可改，零第三方依赖，文档内容只在本机处理。</p>
         </div>
       </div>
+
+      <ul class="about-facts">
+        <li><span class="ico" data-icon="package"></span><span>发布形态：纯静态网页（docs/demo），可离线运行；构建产物为 zip 归档，构建号形如 20261220-001</span></li>
+        <li><span class="ico" data-icon="bookOpen"></span><span>开源协议：MIT · 开源图标：Lucide（ISC License，https://lucide.dev）</span></li>
+        <li><span class="ico" data-icon="shieldCheck"></span><span>隐私：文档、草稿、设置仅保存在浏览器本地（localStorage），不上传任何服务器</span></li>
+        <li><span class="ico" data-icon="house"></span><span>项目地址：<a class="about-link" id="aboutRepoLink" href="https://github.com/wangnan05563/MdReader" target="_blank" rel="noopener noreferrer">github.com/wangnan05563/MdReader</a></span></li>
+      </ul>
+
+      <section class="about-update" aria-labelledby="updateTitle">
+        <h3 class="about-section-title" id="updateTitle"><span class="ico" data-icon="refreshCw"></span>版本更新</h3>
+        <div class="update-btn-row">
+          <button class="btn primary" id="btnCheckUpdate" type="button" data-tooltip="检查更新|从 GitHub 获取最新 Release 并与当前版本比较">
+            <span class="ico" data-icon="refreshCw"></span>检查更新
+          </button>
+          <span class="update-current">当前版本 v1.1.0</span>
+        </div>
+        <div class="update-result" id="updateResult" aria-live="polite" data-state="idle"></div>
+        <details class="about-config">
+          <summary>更新源与访问令牌设置</summary>
+          <div class="about-field">
+            <label for="updateRepoInput">更新源仓库（owner/repo 或完整 GitHub 地址）</label>
+            <input type="text" id="updateRepoInput" spellcheck="false" autocomplete="off" placeholder="wangnan05563/MdReader">
+          </div>
+          <div class="about-field">
+            <label for="updateApiInput">GitHub API 基础地址（仅支持 https://）</label>
+            <input type="text" id="updateApiInput" spellcheck="false" autocomplete="off" placeholder="https://api.github.com">
+          </div>
+          <div class="about-field">
+            <label for="updateTokenInput">GitHub 访问令牌（可选）</label>
+            <input type="password" id="updateTokenInput" spellcheck="false" autocomplete="off" placeholder="ghp_… 或 github_pat_…（留空表示匿名请求）">
+            <p class="about-hint"><span class="ico" data-icon="triangleAlert"></span>令牌仅保存在当前标签页的 sessionStorage，关闭标签页即清除，不写入 localStorage。匿名请求每小时限 60 次，一般够用；不建议在共享设备上填写。</p>
+          </div>
+        </details>
+      </section>
     </div>
   </div>
 
@@ -272,6 +383,32 @@
     <div class="drop-box">
       <strong>松开以打开 Markdown 文件</strong>
       <span>支持 .md / .markdown / .txt，可同时拖入多个文件</span>
+    </div>
+  </div>
+
+  <!-- 托盘浮标：模拟“最小化到托盘”后的后台驻留 -->
+  <section class="tray-dock" id="trayDock" aria-label="MdReader 托盘" hidden>
+    <span class="tray-logo" aria-hidden="true"><svg viewBox="0 0 512 512"><path d="M140 314V160L256 288L372 160V314" fill="none" stroke="currentColor" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/><path d="M200 352L256 404L312 352" fill="none" stroke="currentColor" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    <div class="tray-text">
+      <strong>MdReader</strong>
+      <span>正在后台运行，可随时恢复</span>
+    </div>
+    <button class="btn primary sm" id="trayRestore" type="button" data-tooltip="恢复窗口|点击回到 MdReader 文档界面">恢复</button>
+    <button class="icon-btn sm" id="trayExit" type="button" aria-label="退出 MdReader" data-tooltip="退出|完全退出 MdReader，结束本次运行">
+      <span class="ico" data-icon="power"></span>
+    </button>
+  </section>
+
+  <!-- 已退出界面：浏览器不允许脚本关闭标签页时的等价提示 -->
+  <div class="closed-screen" id="closedScreen" role="alertdialog" aria-modal="true" aria-labelledby="closedTitle" hidden>
+    <div class="closed-card">
+      <span class="closed-logo" aria-hidden="true"><svg viewBox="0 0 512 512"><path d="M140 314V160L256 288L372 160V314" fill="none" stroke="currentColor" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/><path d="M200 352L256 404L312 352" fill="none" stroke="currentColor" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <h2 id="closedTitle">MdReader 已退出</h2>
+      <p>文档、草稿与设置都已保存在本机。现在可以安全关闭此标签页，或重新打开 MdReader。</p>
+      <div class="closed-actions">
+        <button class="btn primary" id="closedReopen" type="button">重新打开 MdReader</button>
+        <button class="btn ghost" id="closedCloseTab" type="button">关闭标签页</button>
+      </div>
     </div>
   </div>
 

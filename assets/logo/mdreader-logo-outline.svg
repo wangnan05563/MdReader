@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="MdReader Logo (Outline)">
+  <title>MdReader</title>
+  <rect x="42" y="42" width="428" height="428" rx="92" fill="none" stroke="#1f2328" stroke-width="26"/>
+  <path d="M142 312 V164 L256 286 L370 164 V312" fill="none" stroke="#1f2328" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M202 350 L256 400 L310 350" fill="none" stroke="#1f2328" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

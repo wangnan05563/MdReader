@@ -2,10 +2,14 @@
  * MdReader · 交互逻辑（原生 JavaScript，零依赖，零构建）
  *
  * 模块划分：
- *   1. 通用工具        2. 语法高亮        3. Markdown 解析器
- *   4. 示例文档        5. 应用状态        6. 渲染管线（预览 / 大纲 / 统计）
- *   7. 文档管理        8. 编辑器与格式化  9. 文内搜索
- *   10. 设置与主题     11. 导出            12. 快捷键与初始化
+ *   1. 通用工具 / 图标    2. 语法高亮        3. Markdown 解析器
+ *   4. 示例文档           5. 应用状态        6. 渲染管线（预览 / 大纲 / 统计）
+ *   7. 文档管理           8. 编辑器与格式化  9. 文内搜索
+ *   10. 设置与主题        11. 导出            12. 视图模式 / 弹层
+ *   13. 窗口关闭交互      14. 关于与版本更新  15. 悬浮提示
+ *   16. 事件绑定          17. 初始化
+ *
+ * 图标：Lucide（https://lucide.dev，ISC License）开源图标库，内联 SVG 零请求
  * ========================================================================== */
 (function () {
   'use strict';
@@ -24,13 +28,84 @@
     .replace(/'/g, '&#39;');
   const escapeAttr = escapeHtml;
 
+  const APP_VERSION = '1.1.0';
+  const DEFAULT_UPDATE_REPO = 'wangnan05563/MdReader';
+  const DEFAULT_UPDATE_API = 'https://api.github.com';
+  const UPDATE_TIMEOUT = 9000;
+
   const SETTINGS_KEY = 'mdreader.settings';
   const LAST_DOC_KEY = 'mdreader.lastDoc';
   const DRAFT_PREFIX = 'mdreader.draft.';
   const POS_PREFIX = 'mdreader.pos.';
+  const WINDOW_CONFIG_KEY = 'mdreader.windowConfig';
+  const UPDATE_TOKEN_KEY = 'mdreader.updateToken';
 
-  const ICON_SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.34" y2="17.66"/><line x1="17.66" y1="6.34" x2="19.07" y2="4.93"/></svg>';
-  const ICON_MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+  /* ---------- 开源图标库 Lucide（ISC License）内联路径表 ---------- */
+  const ICONS = {
+    panelLeft: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M9 3v18"/></svg>',
+    folderOpen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>',
+    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/> <circle cx="11" cy="11" r="8"/></svg>',
+    scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/> <path d="M17 3h2a2 2 0 0 1 2 2v2"/> <path d="M21 17v2a2 2 0 0 1-2 2h-2"/> <path d="M7 21H5a2 2 0 0 1-2-2v-2"/></svg>',
+    sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/> <path d="M12 2v2"/> <path d="M12 20v2"/> <path d="m4.93 4.93 1.41 1.41"/> <path d="m17.66 17.66 1.41 1.41"/> <path d="M2 12h2"/> <path d="M20 12h2"/> <path d="m6.34 17.66-1.41 1.41"/> <path d="m19.07 4.93-1.41 1.41"/></svg>',
+    moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>',
+    slidersHorizontal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3"/> <path d="M12 19H3"/> <path d="M14 3v4"/> <path d="M16 17v4"/> <path d="M21 12h-9"/> <path d="M21 19h-5"/> <path d="M21 5h-7"/> <path d="M8 10v4"/> <path d="M8 12H3"/></svg>',
+    circleQuestionMark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/> <path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5"/> <path d="M12 17h.01"/></svg>',
+    info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/> <path d="M12 16v-4"/> <path d="M12 8h.01"/></svg>',
+    x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/> <path d="m6 6 12 12"/></svg>',
+    chevronUp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>',
+    chevronDown: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+    heading1: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h8"/> <path d="M4 18V6"/> <path d="M12 18V6"/> <path d="m17 12 3-2v8"/></svg>',
+    heading2: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h8"/> <path d="M4 18V6"/> <path d="M12 18V6"/> <path d="M21 18h-4c0-4 4-3 4-6 0-1.5-2-2.5-4-1"/></svg>',
+    heading3: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h8"/> <path d="M4 18V6"/> <path d="M12 18V6"/> <path d="M17.5 10.5c1.7-1 3.5 0 3.5 1.5a2 2 0 0 1-2 2"/> <path d="M17 17.5c2 1.5 4 .3 4-1.5a2 2 0 0 0-2-2"/></svg>',
+    bold: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"/></svg>',
+    italic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" x2="10" y1="4" y2="4"/> <line x1="14" x2="5" y1="20" y2="20"/> <line x1="15" x2="9" y1="4" y2="20"/></svg>',
+    strikethrough: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4H9a3 3 0 0 0-2.83 4"/> <path d="M14 12a4 4 0 0 1 0 8H6"/> <line x1="4" x2="20" y1="12" y2="12"/></svg>',
+    code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 18 6-6-6-6"/> <path d="m8 6-6 6 6 6"/></svg>',
+    textQuote: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 5H3"/> <path d="M21 12H8"/> <path d="M21 19H8"/> <path d="M3 12v7"/></svg>',
+    list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h.01"/> <path d="M3 12h.01"/> <path d="M3 19h.01"/> <path d="M8 5h13"/> <path d="M8 12h13"/> <path d="M8 19h13"/></svg>',
+    listOrdered: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5h10"/> <path d="M11 12h10"/> <path d="M11 19h10"/> <path d="M4 4h1v5"/> <path d="M4 9h2"/> <path d="M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02"/></svg>',
+    listChecks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 5h8"/> <path d="M13 12h8"/> <path d="M13 19h8"/> <path d="m3 17 2 2 4-4"/> <path d="m3 7 2 2 4-4"/></svg>',
+    link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13"/> <path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11"/> <path d="m9 15 6-6"/></svg>',
+    squareCode: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 9-3 3 3 3"/> <path d="m14 15 3-3-3-3"/> <rect x="3" y="3" width="18" height="18" rx="2"/></svg>',
+    table: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/> <rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M3 9h18"/> <path d="M3 15h18"/></svg>',
+    minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg>',
+    wandSparkles: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/> <path d="m14 7 3 3"/> <path d="M5 6v4"/> <path d="M19 14v4"/> <path d="M10 2v2"/> <path d="M7 8H3"/> <path d="M21 16h-4"/> <path d="M11 3H9"/></svg>',
+    power: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/> <path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>',
+    minimize2: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 10 7-7"/> <path d="M20 10h-6V4"/> <path d="m3 21 7-7"/> <path d="M4 14h6v6"/></svg>',
+    fileText: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/> <path d="M14 2v5a1 1 0 0 0 1 1h5"/> <path d="M10 9H8"/> <path d="M16 13H8"/> <path d="M16 17H8"/></svg>',
+    printer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/> <path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/> <rect x="6" y="14" width="12" height="8" rx="1"/></svg>',
+    codeXml: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 16 4-4-4-4"/> <path d="m6 8-4 4 4 4"/> <path d="m14.5 4-5 16"/></svg>',
+    triangleAlert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/> <path d="M12 9v4"/> <path d="M12 17h.01"/></svg>',
+    circleCheck: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/> <path d="m16 9-5.5 5.5L8 12"/></svg>',
+    loaderCircle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>',
+    bookOpen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v16"/> <path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>',
+    shieldCheck: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/> <path d="m9 12 2 2 4-4"/></svg>',
+    rotateCw: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/> <path d="M21 3v5h-5"/></svg>',
+    externalLink: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/> <path d="M10 14 21 3"/> <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
+    copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+    package: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/> <path d="M12 22V12"/> <polyline points="3.29 7 12 12 20.71 7"/> <path d="m7.5 4.27 9 5.15"/></svg>',
+    refreshCw: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/> <path d="M21 3v5h-5"/> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/> <path d="M8 16H3v5"/></svg>',
+    fileCode: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/> <path d="M14 2v5a1 1 0 0 0 1 1h5"/> <path d="M10 12.5 8 15l2 2.5"/> <path d="m14 12.5 2 2.5-2 2.5"/></svg>',
+    eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/> <circle cx="12" cy="12" r="3"/></svg>',
+    columns2: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M12 3v18"/></svg>',
+    tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/> <circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>',
+    calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v3"/> <path d="M16 2v3"/> <rect x="3" y="3" width="18" height="18" rx="2"/> <path d="M3 9h18"/></svg>',
+    house: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/> <path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+    download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/> <path d="m7 10 5 5 5-5"/></svg>',
+    appWindow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/> <path d="M14 4v4"/> <path d="M18 4v4"/> <path d="M2 8h20"/></svg>'
+  };
+  function iconSvg(name) { return ICONS[name] || ''; }
+  /** 把静态 HTML 中的 <span class="ico" data-icon="x"> 替换为内联 SVG */
+  function hydrateIcons(root) {
+    $$('[data-icon]', root || document).forEach((el) => {
+      const name = el.getAttribute('data-icon');
+      if (!ICONS[name]) return;
+      el.innerHTML = ICONS[name];
+      el.removeAttribute('data-icon');
+      el.classList.add('ico');
+    });
+  }
 
   function safeGet(key) {
     try { return window.localStorage.getItem(key); } catch (e) { return null; }
@@ -831,6 +906,9 @@
   }
 
   const MdReader = {
+    version: APP_VERSION,
+    compareVersions: compareVersions,
+    checkForUpdates: checkForUpdates,
     render: renderMarkdown,
     format: formatMarkdown,
     highlight: highlightCode
@@ -899,7 +977,11 @@
     renderTimer: 0,
     draftTimer: 0,
     draftTargetId: null,
-    posTimer: 0
+    posTimer: 0,
+    windowConfig: null,
+    minimized: false,
+    updateState: { loading: false, checked: false, result: null },
+    tooltip: { el: null, current: null, timer: 0 }
   };
 
   const els = {};
@@ -957,6 +1039,33 @@
     els.dropOverlay = $('#dropOverlay');
     els.toastStack = $('#toastStack');
     els.fileInput = $('#fileInput');
+    // 关于与版本更新
+    els.btnAbout = $('#btnAbout');
+    els.aboutModal = $('#aboutModal');
+    els.aboutClose = $('#aboutClose');
+    els.btnOpenAbout = $('#btnOpenAbout');
+    els.btnCheckUpdate = $('#btnCheckUpdate');
+    els.updateResult = $('#updateResult');
+    els.updateRepoInput = $('#updateRepoInput');
+    els.updateApiInput = $('#updateApiInput');
+    els.updateTokenInput = $('#updateTokenInput');
+    els.aboutVersion = $('#aboutVersion');
+    els.aboutRepoLink = $('#aboutRepoLink');
+    // 关闭交互
+    els.btnCloseApp = $('#btnCloseApp');
+    els.closeModal = $('#closeModal');
+    els.closeCancel = $('#closeCancel');
+    els.closeRemember = $('#closeRemember');
+    els.closeChoiceTray = $('#closeChoiceTray');
+    els.closeChoiceExit = $('#closeChoiceExit');
+    els.winActionBtns = $$('[data-close-action-opt]');
+    els.rememberChoiceToggle = $('#rememberChoiceToggle');
+    els.trayDock = $('#trayDock');
+    els.trayRestore = $('#trayRestore');
+    els.trayExit = $('#trayExit');
+    els.closedScreen = $('#closedScreen');
+    els.closedReopen = $('#closedReopen');
+    els.app = $('#app');
   }
 
   function currentDoc() {
@@ -1187,9 +1296,8 @@
   function renderDocList() {
     els.docList.textContent = '';
     state.docs.forEach((doc) => {
-      const row = document.createElement('div');
+      const row = document.createElement('li');
       row.className = 'doc-row' + (doc.id === state.currentId ? ' active' : '');
-      row.setAttribute('role', 'listitem');
 
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1745,7 +1853,7 @@
   function getDefaultSettings() {
     let prefersDark = false;
     try { prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches; } catch (e) { /* ignore */ }
-    return { theme: prefersDark ? 'dark' : 'light', themeAuto: true, font: 'sans', fontSize: 17, width: 760, lineHeight: 1.8, splitRatio: 0.46 };
+    return { theme: prefersDark ? 'dark' : 'light', themeAuto: true, font: 'sans', fontSize: 17, width: 760, lineHeight: 1.8, splitRatio: 0.46, updateRepo: DEFAULT_UPDATE_REPO, updateApiBase: DEFAULT_UPDATE_API };
   }
 
   function loadSettings() {
@@ -1761,6 +1869,9 @@
     s.width = clamp(Number(s.width) || 760, 600, 980);
     s.lineHeight = clamp(Number(s.lineHeight) || 1.8, 1.5, 2.1);
     s.splitRatio = clamp(Number(s.splitRatio) || 0.46, 0.28, 0.72);
+    // 更新源配置：仓库支持 "owner/repo" 或完整 GitHub 地址；API 基础地址仅允许 https
+    if (typeof s.updateRepo !== 'string' || !normalizeRepo(s.updateRepo)) s.updateRepo = defaults.updateRepo;
+    if (typeof s.updateApiBase !== 'string' || !/^https:\/\/[^\s]+$/i.test(s.updateApiBase)) s.updateApiBase = defaults.updateApiBase;
     state.settings = s;
   }
 
@@ -1796,8 +1907,8 @@
     els.lineHeightRange.value = String(s.lineHeight);
     els.lineHeightValue.textContent = String(Number(s.lineHeight));
 
-    els.btnTheme.innerHTML = s.theme === 'dark' ? ICON_SUN : ICON_MOON;
-    els.btnTheme.title = s.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题';
+    els.btnTheme.innerHTML = '<span class="ico" aria-hidden="true">' + (s.theme === 'dark' ? ICONS.sun : ICONS.moon) + '</span>';
+    setTooltip(els.btnTheme, s.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题', '在浅色与深色之间切换；护眼及其他外观在阅读设置中调整');
   }
 
   function toggleTheme() {
@@ -2078,7 +2189,445 @@
     }
   }
 
+  /* ======================================================================
+   * 13. 窗口关闭交互（最小化到托盘 / 直接关闭 / 记住选择）
+   * 
+   * 说明：MdReader DEMO 是纯浏览器页面，没有真正的系统托盘与进程。
+   * 这里用「托盘浮标」模拟最小化到托盘，用「已退出遮罩 + window.close()」
+   * 模拟直接关闭；配置字段与桌面端约定保持一致：
+   *   close_action: 'minimize_to_tray' | 'exit_app'
+   *   remember_choice: boolean
+   * 配置原子写入 localStorage['mdreader.windowConfig']（单次 setItem 写整串 JSON）。
+   * ==================================================================== */
+  const CLOSE_ACTIONS = ['minimize_to_tray', 'exit_app'];
+
+  function getDefaultWindowConfig() {
+    return { close_action: 'minimize_to_tray', remember_choice: false };
+  }
+
+  function loadWindowConfig() {
+    let saved = {};
+    try { saved = JSON.parse(safeGet(WINDOW_CONFIG_KEY) || '{}') || {}; } catch (e) { saved = {}; }
+    const cfg = getDefaultWindowConfig();
+    if (CLOSE_ACTIONS.indexOf(saved.close_action) !== -1) cfg.close_action = saved.close_action;
+    cfg.remember_choice = saved.remember_choice === true;
+    state.windowConfig = cfg;
+    return cfg;
+  }
+
+  function saveWindowConfig(patch) {
+    const prev = Object.assign({}, state.windowConfig);
+    const next = Object.assign({}, state.windowConfig, patch || {});
+    if (CLOSE_ACTIONS.indexOf(next.close_action) === -1) next.close_action = 'minimize_to_tray';
+    next.remember_choice = next.remember_choice === true;
+    state.windowConfig = next;
+    const ok = safeSet(WINDOW_CONFIG_KEY, JSON.stringify(next));
+    if (!ok) {
+      state.windowConfig = prev;
+      toast('本地存储不可用，关闭设置仅在本次会话生效');
+    }
+    applyWindowConfigUi();
+    return ok;
+  }
+
+  function applyWindowConfigUi() {
+    const cfg = state.windowConfig || getDefaultWindowConfig();
+    els.winActionBtns.forEach((b) => {
+      const on = b.dataset.closeActionOpt === cfg.close_action;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    if (els.rememberChoiceToggle) els.rememberChoiceToggle.checked = cfg.remember_choice;
+  }
+
+  let focusBeforeClose = null;
+  function openCloseModal() {
+    focusBeforeClose = document.activeElement;
+    els.closeRemember.checked = false;
+    els.closeModal.hidden = false;
+    els.closeChoiceTray.focus();
+  }
+
+  function closeCloseModal(restoreFocus) {
+    const wasOpen = !els.closeModal.hidden;
+    els.closeModal.hidden = true;
+    if (wasOpen && restoreFocus !== false) {
+      const back = (focusBeforeClose && document.contains(focusBeforeClose)) ? focusBeforeClose : els.btnCloseApp;
+      try { back.focus(); } catch (e) { /* ignore */ }
+    }
+    if (restoreFocus !== false) focusBeforeClose = null;
+  }
+
+  /** 点击右上角关闭按钮：已记住选择则直接执行，否则弹出选择框 */
+  function requestCloseApp() {
+    const cfg = state.windowConfig || loadWindowConfig();
+    if (cfg.remember_choice) { executeCloseAction(cfg.close_action); return; }
+    openCloseModal();
+  }
+
+  function chooseCloseAction(action, remember) {
+    if (CLOSE_ACTIONS.indexOf(action) === -1) return;
+    if (remember) saveWindowConfig({ close_action: action, remember_choice: true });
+    closeCloseModal(false);
+    executeCloseAction(action);
+  }
+
+  function executeCloseAction(action) {
+    if (action === 'exit_app') exitApp();
+    else minimizeToTray();
+  }
+
+  function hideAppChrome() {
+    closeSettings();
+    closeExportMenu();
+    closeShortcuts();
+    closeCloseModal(false);
+    closeAbout();
+  }
+
+  /** 最小化到托盘：隐藏主界面，显示右下角托盘浮标，点击可恢复 */
+  function minimizeToTray() {
+    flushDraftSave();
+    hideAppChrome();
+    state.minimized = true;
+    els.app.hidden = true;
+    els.app.setAttribute('aria-hidden', 'true');
+    els.trayDock.hidden = false;
+    els.trayRestore.focus();
+  }
+
+  function restoreFromTray() {
+    if (!state.minimized) return;
+    state.minimized = false;
+    els.trayDock.hidden = true;
+    els.app.hidden = false;
+    els.app.removeAttribute('aria-hidden');
+    els.btnCloseApp.focus();
+  }
+
+  /** 直接关闭：先尝试 window.close()；浏览器拒绝时展示"已退出"界面 */
+  function exitApp() {
+    flushDraftSave();
+    let closed = false;
+    try { window.close(); closed = !!window.closed; } catch (e) { closed = false; }
+    if (closed) return;
+    setTimeout(() => {
+      if (window.closed) return;
+      hideAppChrome();
+      state.minimized = false;
+      els.trayDock.hidden = true;
+      els.app.hidden = true;
+      els.app.setAttribute('aria-hidden', 'true');
+      els.closedScreen.hidden = false;
+      els.closedReopen.focus();
+    }, 60);
+  }
+
+  /* ======================================================================
+   * 14. 关于与版本更新（GitHub Release）
+   * ==================================================================== */
+  function normalizeRepo(input) {
+    let s = String(input == null ? '' : input).trim();
+    if (!s) return '';
+    s = s.replace(/^https?:\/\//i, '').replace(/^github\.com\//i, '').replace(/\.git$/i, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+    const m = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(s);
+    return m ? (m[1] + '/' + m[2]) : '';
+  }
+
+  function normalizeVersion(v) {
+    return String(v == null ? '' : v).trim().replace(/^v/i, '');
+  }
+
+  /**
+   * 版本比较（a > b 返回 1，等于返回 0，小于返回 -1）
+   * 支持语义化版本（1.2.0、v1.10.0）与日期构建号（20261220-001，同一天递增比较）
+   * 同一数字前缀下，带字母后缀（1.2.0-beta）视为预发布版，小于正式版 1.2.0
+   */
+  function compareVersions(a, b) {
+    const na = normalizeVersion(a).split(/[.\-+_]/).filter(Boolean);
+    const nb = normalizeVersion(b).split(/[.\-+_]/).filter(Boolean);
+    let i = 0;
+    while (i < na.length && i < nb.length && /^\d+$/.test(na[i]) && /^\d+$/.test(nb[i])) {
+      const d = Number(na[i]) - Number(nb[i]);
+      if (d !== 0) return d > 0 ? 1 : -1;
+      i++;
+    }
+    const aRest = na.length - i;
+    const bRest = nb.length - i;
+    if (aRest === 0 && bRest === 0) return 0;
+    if (aRest > 0 && bRest === 0) return /^\d+$/.test(na[i]) ? 1 : -1;
+    if (aRest === 0 && bRest > 0) return /^\d+$/.test(nb[i]) ? -1 : 1;
+    const ra = na.slice(i).join('.');
+    const rb = nb.slice(i).join('.');
+    if (ra === rb) return 0;
+    return ra > rb ? 1 : -1;
+  }
+
+  function getUpdateToken() {
+    try { return window.sessionStorage.getItem(UPDATE_TOKEN_KEY) || ''; } catch (e) { return ''; }
+  }
+  function setUpdateToken(v) {
+    try {
+      if (v) window.sessionStorage.setItem(UPDATE_TOKEN_KEY, v);
+      else window.sessionStorage.removeItem(UPDATE_TOKEN_KEY);
+    } catch (e) { /* ignore */ }
+  }
+
+  function buildUpdateRequest() {
+    const s = state.settings || getDefaultSettings();
+    const repo = normalizeRepo(s.updateRepo) || DEFAULT_UPDATE_REPO;
+    const api = String(s.updateApiBase || DEFAULT_UPDATE_API).replace(/\/+$/, '');
+    return { repo, url: api + '/repos/' + repo + '/releases/latest', releasesUrl: 'https://github.com/' + repo + '/releases' };
+  }
+
+  function normalizeRelease(data) {
+    const assets = Array.isArray(data && data.assets) ? data.assets : [];
+    const pkg = assets.find((a) => /\.zip$/i.test(a.name || '')) || assets[0] || null;
+    return {
+      tag: normalizeVersion((data && (data.tag_name || data.name)) || ''),
+      name: String((data && (data.name || data.tag_name)) || ''),
+      publishedAt: String((data && data.published_at) || ''),
+      notes: String((data && data.body) || '').slice(0, 4000),
+      htmlUrl: String((data && data.html_url) || ''),
+      asset: pkg ? { name: String(pkg.name || ''), size: Number(pkg.size) || 0, url: String(pkg.browser_download_url || '') } : null
+    };
+  }
+
+  /** 查询 GitHub 最新 Release；网络异常、限流、无 Release 都返回结构化原因而不是抛错 */
+  async function fetchLatestRelease() {
+    const req = buildUpdateRequest();
+    const token = getUpdateToken();
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) { /* ignore */ } }, UPDATE_TIMEOUT) : 0;
+    try {
+      const headers = { Accept: 'application/vnd.github+json' };
+      if (token) headers.Authorization = 'Bearer ' + token;
+      const res = await fetch(req.url, { headers, signal: ctrl ? ctrl.signal : undefined, cache: 'no-store' });
+      if (res.status === 404) return { ok: false, code: 'no_release', repo: req.repo, releasesUrl: req.releasesUrl, message: '仓库尚未发布 Release，或仓库地址不存在' };
+      if (res.status === 403 || res.status === 429) {
+        const remain = res.headers.get('x-ratelimit-remaining');
+        return { ok: false, code: 'rate_limit', repo: req.repo, releasesUrl: req.releasesUrl, message: 'GitHub API 访问受限（' + (remain === '0' ? '未认证请求每小时 60 次已用尽' : 'HTTP ' + res.status) + '），请稍后重试或配置个人访问令牌' };
+      }
+      if (!res.ok) return { ok: false, code: 'http_' + res.status, repo: req.repo, releasesUrl: req.releasesUrl, message: 'GitHub 返回 HTTP ' + res.status };
+      const data = await res.json();
+      return { ok: true, repo: req.repo, releasesUrl: req.releasesUrl, release: normalizeRelease(data) };
+    } catch (err) {
+      const aborted = !!(err && err.name === 'AbortError');
+      return {
+        ok: false,
+        code: aborted ? 'timeout' : 'network',
+        repo: req.repo,
+        releasesUrl: req.releasesUrl,
+        message: aborted ? ('请求超时（' + Math.round(UPDATE_TIMEOUT / 1000) + ' 秒），请检查网络后重试') : '无法连接 GitHub（离线或被网络策略拦截），可手动前往 Releases 页面下载'
+      };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function checkForUpdates() {
+    if (state.updateState.loading) return null;
+    state.updateState.loading = true;
+    renderUpdateResult({ code: 'loading', message: '正在连接 GitHub 检查最新版本…' });
+    const r = await fetchLatestRelease();
+    state.updateState.loading = false;
+    state.updateState.checked = true;
+    if (!r.ok) {
+      state.updateState.result = null;
+      renderUpdateResult(r);
+      return r;
+    }
+    const rel = r.release;
+    const cmp = compareVersions(rel.tag, APP_VERSION);
+    const result = {
+      code: cmp > 0 ? 'update_available' : 'up_to_date',
+      current: APP_VERSION,
+      latest: rel.tag,
+      release: rel,
+      repo: r.repo,
+      releasesUrl: r.releasesUrl
+    };
+    state.updateState.result = result;
+    renderUpdateResult(result);
+    return result;
+  }
+
+  function formatBytes(n) {
+    if (!n) return '';
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1024 / 1024).toFixed(2) + ' MB';
+  }
+
+  function renderUpdateResult(r) {
+    const box = els.updateResult;
+    if (!box) return;
+    const repoInfo = buildUpdateRequest();
+    const releasesUrl = (r && r.releasesUrl) || repoInfo.releasesUrl;
+    const link = (href, text, icon) => '<a class="about-link" href="' + escapeAttr(href) + '" target="_blank" rel="noopener noreferrer">' + (icon ? '<span class="ico">' + icon + '</span>' : '') + escapeHtml(text) + '</a>';
+    if (!r || r.code === 'idle') {
+      box.dataset.state = 'idle';
+      box.innerHTML = '<p class="update-msg">' + escapeHtml((r && r.message) || '点击「检查更新」从 GitHub 获取最新 Release 信息（仅在你点击时联网）。') + '</p>';
+      return;
+    }
+    if (r.code === 'loading') {
+      box.dataset.state = 'loading';
+      box.innerHTML = '<p class="update-msg"><span class="ico spin">' + ICONS.loaderCircle + '</span>' + escapeHtml(r.message) + '</p>';
+      return;
+    }
+    if (r.code === 'up_to_date') {
+      box.dataset.state = 'ok';
+      box.innerHTML = '<p class="update-msg update-ok"><span class="ico">' + ICONS.circleCheck + '</span>已是最新版本（当前 v' + escapeHtml(r.current) + '，最新 Release v' + escapeHtml(r.latest || r.current) + '）</p>'
+        + '<div class="update-actions">' + (r.release && r.release.htmlUrl ? link(r.release.htmlUrl, '查看 Release 页面', ICONS.externalLink) : '') + '</div>';
+      return;
+    }
+    if (r.code === 'update_available') {
+      const rel = r.release || {};
+      const date = rel.publishedAt ? rel.publishedAt.slice(0, 10) : '';
+      let html = '<p class="update-msg update-new"><span class="ico">' + ICONS.package + '</span>发现新版本 <b>v' + escapeHtml(rel.tag) + '</b>（当前 v' + escapeHtml(r.current) + '）' + (date ? ' · 发布于 ' + escapeHtml(date) : '') + '</p>';
+      if (rel.notes) html += '<div class="update-notes">' + escapeHtml(rel.notes) + '</div>';
+      html += '<div class="update-actions">';
+      if (rel.asset && /^https?:\/\//i.test(rel.asset.url)) html += link(rel.asset.url, '下载 ' + rel.asset.name + (rel.asset.size ? '（' + formatBytes(rel.asset.size) + '）' : ''), ICONS.download);
+      if (rel.htmlUrl) html += link(rel.htmlUrl, '查看 Release 页面', ICONS.externalLink);
+      html += '</div>';
+      box.dataset.state = 'new';
+      box.innerHTML = html;
+      return;
+    }
+    // 失败：限流 / 超时 / 离线 / 无 Release / 其他 HTTP 错误
+    box.dataset.state = 'error';
+    box.innerHTML = '<p class="update-msg update-err"><span class="ico">' + ICONS.triangleAlert + '</span>' + escapeHtml(r.message || '检查更新失败') + '</p>'
+      + '<div class="update-actions">' + link(releasesUrl, '手动前往 Releases 页面', ICONS.externalLink) + '</div>';
+  }
+
+  function syncAboutForm() {
+    const s = state.settings || getDefaultSettings();
+    if (els.updateRepoInput) els.updateRepoInput.value = s.updateRepo || DEFAULT_UPDATE_REPO;
+    if (els.updateApiInput) els.updateApiInput.value = s.updateApiBase || DEFAULT_UPDATE_API;
+    if (els.updateTokenInput) els.updateTokenInput.value = getUpdateToken();
+    if (els.aboutRepoLink) {
+      const repo = normalizeRepo(s.updateRepo) || DEFAULT_UPDATE_REPO;
+      els.aboutRepoLink.href = 'https://github.com/' + repo;
+      els.aboutRepoLink.textContent = 'github.com/' + repo;
+    }
+    if (els.aboutVersion) {
+      const build = document.querySelector('meta[name="mdreader-build"]');
+      els.aboutVersion.textContent = 'v' + APP_VERSION + (build && build.content ? ' · 构建 ' + build.content : '');
+    }
+  }
+
+  let focusBeforeAbout = null;
+  function openAbout() {
+    // 从设置抽屉进入时先关闭抽屉（焦点回到设置按钮），再记录来源焦点
+    if (els.settingsPanel.classList.contains('open')) closeSettings();
+    focusBeforeAbout = document.activeElement;
+    syncAboutForm();
+    els.aboutModal.hidden = false;
+    if (!state.updateState.checked && !state.updateState.loading) {
+      renderUpdateResult({ code: 'idle', message: '点击「检查更新」从 GitHub 获取最新 Release 信息（仅在你点击时联网）。' });
+    } else if (state.updateState.result) {
+      renderUpdateResult(state.updateState.result);
+    }
+    els.aboutClose.focus();
+  }
+
+  function closeAbout() {
+    const wasOpen = els.aboutModal && !els.aboutModal.hidden;
+    if (els.aboutModal) els.aboutModal.hidden = true;
+    if (wasOpen) {
+      const back = (focusBeforeAbout && document.contains(focusBeforeAbout)) ? focusBeforeAbout : els.btnAbout;
+      try { back.focus(); } catch (e) { /* ignore */ }
+      focusBeforeAbout = null;
+    }
+  }
+
+  /* ======================================================================
+   * 15. 悬浮提示（悬停 / 键盘聚焦时展示按钮名称与用途）
+   * ==================================================================== */
+  function setTooltip(el, title, desc) {
+    if (!el) return;
+    el.setAttribute('data-tooltip', title + '|' + (desc || ''));
+    el.setAttribute('aria-label', title);
+  }
+
+  function initTooltips() {
+    if (state.tooltip.el) return state.tooltip.el;
+    const tip = document.createElement('div');
+    tip.className = 'tooltip';
+    tip.id = 'tooltip';
+    tip.setAttribute('role', 'tooltip');
+    tip.hidden = true;
+    document.body.appendChild(tip);
+    state.tooltip.el = tip;
+
+    const hide = () => {
+      clearTimeout(state.tooltip.timer);
+      tip.hidden = true;
+      tip.classList.remove('show');
+      state.tooltip.current = null;
+    };
+    const show = (target) => {
+      if (state.tooltip.current === target && !tip.hidden) return;
+      const raw = target.getAttribute('data-tooltip') || '';
+      if (!raw) return;
+      const parts = raw.split('|');
+      tip.textContent = '';
+      const strong = document.createElement('strong');
+      strong.textContent = parts[0] || '';
+      tip.appendChild(strong);
+      if (parts[1]) {
+        const span = document.createElement('span');
+        span.textContent = parts[1];
+        tip.appendChild(span);
+      }
+      state.tooltip.current = target;
+      tip.hidden = false;
+      tip.style.left = '0px';
+      tip.style.top = '0px';
+      const r = target.getBoundingClientRect();
+      const tr = tip.getBoundingClientRect();
+      const margin = 8;
+      let left = r.left + r.width / 2 - tr.width / 2;
+      left = Math.max(margin, Math.min(left, window.innerWidth - tr.width - margin));
+      let top = r.bottom + 8;
+      let placement = 'bottom';
+      if (top + tr.height > window.innerHeight - margin) {
+        top = Math.max(margin, r.top - tr.height - 8);
+        placement = 'top';
+      }
+      tip.style.left = Math.round(left) + 'px';
+      tip.style.top = Math.round(top) + 'px';
+      tip.setAttribute('data-placement', placement);
+      tip.classList.add('show');
+    };
+    const scheduleShow = (target) => {
+      clearTimeout(state.tooltip.timer);
+      state.tooltip.timer = setTimeout(() => show(target), 140);
+    };
+    document.addEventListener('pointerover', (e) => {
+      if (e.pointerType === 'touch') return;
+      const t = e.target && e.target.closest ? e.target.closest('[data-tooltip]') : null;
+      if (t) scheduleShow(t); else hide();
+    });
+    document.addEventListener('pointerout', (e) => {
+      const t = e.target && e.target.closest ? e.target.closest('[data-tooltip]') : null;
+      if (t && !(e.relatedTarget && t.contains(e.relatedTarget))) hide();
+    });
+    document.addEventListener('focusin', (e) => {
+      const t = e.target && e.target.closest ? e.target.closest('[data-tooltip]') : null;
+      if (t && t.matches && t.matches(':focus-visible')) scheduleShow(t); else hide();
+    });
+    document.addEventListener('focusout', hide);
+    document.addEventListener('pointerdown', hide, true);
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
+    return tip;
+  }
+
   function handleEscape() {
+    if (els.closeModal && !els.closeModal.hidden) { closeCloseModal(); return; }
+    if (els.aboutModal && !els.aboutModal.hidden) { closeAbout(); return; }
     if (!els.shortcutsModal.hidden) { closeShortcuts(); return; }
     if (els.settingsPanel.classList.contains('open')) { closeSettings(); return; }
     if (!els.exportMenu.hidden) { closeExportMenu(); els.btnExport.focus(); return; }
@@ -2087,7 +2636,7 @@
   }
 
   /* ======================================================================
-   * 13. 事件绑定
+   * 16. 事件绑定
    * ==================================================================== */
   function isTypingTarget(el) {
     if (!el) return false;
@@ -2343,6 +2892,70 @@
       if (e.target.matches('[data-close-modal]')) closeShortcuts();
     });
 
+    // 关于弹窗与版本更新
+    els.btnAbout.addEventListener('click', openAbout);
+    els.aboutClose.addEventListener('click', closeAbout);
+    els.aboutModal.addEventListener('click', (e) => {
+      if (e.target.matches('[data-close-about]')) closeAbout();
+    });
+    els.btnOpenAbout.addEventListener('click', openAbout);
+    els.btnCheckUpdate.addEventListener('click', () => { checkForUpdates(); });
+    els.updateRepoInput.addEventListener('change', () => {
+      const repo = normalizeRepo(els.updateRepoInput.value);
+      if (!repo) {
+        els.updateRepoInput.value = state.settings.updateRepo || DEFAULT_UPDATE_REPO;
+        toast('仓库格式应为 owner/repo 或 GitHub 仓库地址');
+        return;
+      }
+      state.settings.updateRepo = repo;
+      saveSettings();
+      syncAboutForm();
+      state.updateState.checked = false;
+      state.updateState.result = null;
+      renderUpdateResult({ code: 'idle' });
+    });
+    els.updateApiInput.addEventListener('change', () => {
+      const api = els.updateApiInput.value.trim().replace(/\/+$/, '');
+      if (!/^https:\/\/[^\s]+$/i.test(api)) {
+        els.updateApiInput.value = state.settings.updateApiBase || DEFAULT_UPDATE_API;
+        toast('API 地址需以 https:// 开头');
+        return;
+      }
+      state.settings.updateApiBase = api;
+      saveSettings();
+      syncAboutForm();
+      state.updateState.checked = false;
+      state.updateState.result = null;
+      renderUpdateResult({ code: 'idle' });
+    });
+    els.updateTokenInput.addEventListener('change', () => {
+      const v = els.updateTokenInput.value.trim();
+      setUpdateToken(v);
+      toast(v ? '访问令牌已写入当前标签页会话（关闭标签页即清除）' : '已清除访问令牌');
+    });
+
+    // 窗口关闭交互
+    els.btnCloseApp.addEventListener('click', requestCloseApp);
+    els.closeCancel.addEventListener('click', () => closeCloseModal());
+    els.closeModal.addEventListener('click', (e) => {
+      if (e.target.matches('[data-close-close-modal]')) closeCloseModal();
+    });
+    els.closeChoiceTray.addEventListener('click', () => chooseCloseAction('minimize_to_tray', els.closeRemember.checked));
+    els.closeChoiceExit.addEventListener('click', () => chooseCloseAction('exit_app', els.closeRemember.checked));
+    els.winActionBtns.forEach((b) => b.addEventListener('click', () => {
+      // 在设置里手动切换关闭行为：视为用户已明确选择，自动记住
+      saveWindowConfig({ close_action: b.dataset.closeActionOpt, remember_choice: true });
+      toast(b.dataset.closeActionOpt === 'exit_app' ? '关闭按钮将直接退出（已记住）' : '关闭按钮将最小化到托盘（已记住）');
+    }));
+    els.rememberChoiceToggle.addEventListener('change', () => {
+      saveWindowConfig({ remember_choice: els.rememberChoiceToggle.checked });
+    });
+    els.trayRestore.addEventListener('click', restoreFromTray);
+    els.trayExit.addEventListener('click', exitApp);
+    els.closedReopen.addEventListener('click', () => window.location.reload());
+    const closedCloseTabBtn = $('#closedCloseTab');
+    if (closedCloseTabBtn) closedCloseTabBtn.addEventListener('click', () => { try { window.close(); } catch (e) { /* ignore */ } });
+
     // 拖拽打开文件
     let dragDepth = 0;
     const hasFiles = (e) => !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') !== -1);
@@ -2384,6 +2997,16 @@
       const target = e.target;
 
       // 弹层打开时：限制 Tab 焦点留在弹层内，并屏蔽底层快捷键
+      if (!els.closeModal.hidden) {
+        if (e.key === 'Escape') { e.preventDefault(); closeCloseModal(); return; }
+        if (e.key === 'Tab') { trapTabKey(e, els.closeModal.querySelector('.modal-card')); }
+        return;
+      }
+      if (!els.aboutModal.hidden) {
+        if (e.key === 'Escape') { e.preventDefault(); closeAbout(); return; }
+        if (e.key === 'Tab') { trapTabKey(e, els.aboutModal.querySelector('.modal-card')); }
+        return;
+      }
       if (!els.shortcutsModal.hidden) {
         if (e.key === 'Escape') { e.preventDefault(); closeShortcuts(); return; }
         if (e.key === 'Tab') { trapTabKey(e, els.shortcutsModal.querySelector('.modal-card')); }
@@ -2426,11 +3049,15 @@
   }
 
   /* ======================================================================
-   * 14. 初始化
+   * 17. 初始化
    * ==================================================================== */
   function init() {
     cacheEls();
+    hydrateIcons(document);
+    initTooltips();
     loadSettings();
+    loadWindowConfig();
+    applyWindowConfigUi();
     buildDocs();
     bindEvents();
     applySettings();

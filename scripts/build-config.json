@@ -1,0 +1,48 @@
+{
+  "project": {
+    "name": "MdReader",
+    "packageJson": "package.json",
+    "seqStateFile": "scripts/.build-seq.json"
+  },
+  "build": {
+    "releaseDir": "release",
+    "stagingName": "{name}-{version}",
+    "include": [
+      { "from": "docs/demo/index.html", "to": "{staging}/index.html" },
+      { "from": "docs/demo/app.js", "to": "{staging}/app.js" },
+      { "from": "docs/demo/styles.css", "to": "{staging}/styles.css" },
+      { "from": "README.md", "to": "{staging}/README.md" },
+      { "from": "docs/PRD.md", "to": "{staging}/docs/PRD.md" },
+      { "from": "docs/GITHUB_SETUP.md", "to": "{staging}/docs/GITHUB_SETUP.md" },
+      { "from": "docs/brand/LOGO.md", "to": "{staging}/docs/LOGO.md" },
+      { "from": "assets/logo", "to": "{staging}/assets/logo" },
+      { "from": "assets/social", "to": "{staging}/assets/social" }
+    ],
+    "zipName": "{name}-{version}.zip",
+    "latestFile": "latest.json",
+    "logFile": "build.log",
+    "requiredFiles": [
+      "docs/demo/index.html",
+      "docs/demo/app.js",
+      "docs/demo/styles.css",
+      "package.json"
+    ],
+    "requiredTools": ["node"],
+    "testCommands": [
+      { "exe": "node", "args": ["--check", "docs/demo/app.js"], "title": "语法检查 docs/demo/app.js" },
+      { "exe": "node", "args": ["tests/verify.js"], "title": "基线回归测试 tests/verify.js" },
+      { "exe": "node", "args": ["tests/verify-extended.js"], "title": "扩展验证测试 tests/verify-extended.js" }
+    ]
+  },
+  "publish": {
+    "buildScript": "scripts/build-package.ps1",
+    "assetPattern": "*.zip",
+    "tagPrefix": "v",
+    "notesFile": "release-notes-{tag}.md",
+    "autoNotesCount": 20,
+    "tokenEnvCandidates": ["GH_TOKEN", "GITHUB_TOKEN"],
+    "apiBase": "https://api.github.com",
+    "uploadBase": "https://uploads.github.com",
+    "logFile": "publish.log"
+  }
+}
