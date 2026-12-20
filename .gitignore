@@ -48,6 +48,10 @@ playwright-report/
 # 构建产物目录（统一产物出口，可整体删除后由 scripts/ 重新生成）
 release/
 
+# Rust 桌面端构建产物与本地缓存
+desktop/target/
+desktop/**/.cargo-lock
+
 # 本地工具与会话记忆（不入库）
 .workbuddy/
 

@@ -1350,6 +1350,75 @@ kbd {
 }
 .drop-box span { font-size: 12.5px; color: var(--text-muted); }
 
+/* ---------- 14.1 默认程序引导（Windows 桌面版非阻塞提示） ---------- */
+.default-app-prompt {
+  position: fixed;
+  left: 20px;
+  bottom: 44px;
+  z-index: 70;
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  width: min(430px, calc(100vw - 40px));
+  padding: 14px 14px 14px 15px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  animation: tray-in 0.22s ease;
+}
+.default-app-prompt-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.default-app-prompt-icon .ico { width: 17px; height: 17px; }
+.default-app-prompt-body { flex: 1 1 auto; min-width: 0; }
+.default-app-prompt-body > strong { display: block; font-size: 13.5px; line-height: 1.45; }
+.default-app-prompt-body > p { margin: 5px 0 0; font-size: 12.5px; line-height: 1.65; color: var(--text-secondary); }
+.default-app-prompt-body .default-app-prompt-note {
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 12px;
+}
+.default-app-prompt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.default-app-prompt-actions .btn { height: 29px; }
+.default-app-prompt-close { margin: -3px -3px 0 0; color: var(--text-muted); }
+.default-app-help {
+  margin-top: 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+.default-app-help p { margin: 0 0 4px; }
+.default-app-help ol { margin: 0; padding-left: 18px; }
+.default-app-help li + li { margin-top: 3px; }
+.default-app-help code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-active);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text);
+}
+.about-default-app { padding-top: 12px; border-top: 1px solid var(--border); margin-top: 2px; }
+.about-default-status { margin: 0 0 8px; font-size: 12.5px; line-height: 1.65; color: var(--text-secondary); }
+.about-default-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.about-default-actions .btn[hidden] { display: none; }
+
 /* ---------- 14.5 图标系统 / 悬浮提示 / 关于与更新 / 关闭交互 ---------- */
 /* 图标容器：内联 Lucide SVG（ISC License），尺寸 18px，颜色继承文字色 */
 .ico {
@@ -1677,6 +1746,7 @@ kbd {
   .search-bar { left: 10px; right: 10px; min-width: 0; }
   .status-bar { padding: 0 10px; font-size: 11px; }
   .progress-sep, #statusProgress { display: none; }
+  .default-app-prompt { left: 10px; right: 10px; bottom: 36px; width: auto; }
 }
 
 @media (max-width: 360px) {
@@ -1705,7 +1775,7 @@ kbd {
   .app { display: block; height: auto; }
   .app-bar, .sidebar, .status-bar, .editor-pane, .pane-resizer,
   .progress-bar, .settings-panel, .settings-backdrop, .search-bar,
-  .toast-stack, .modal, .drop-overlay, .code-copy, .tooltip, .tray-dock, .closed-screen { display: none !important; }
+  .toast-stack, .modal, .drop-overlay, .code-copy, .tooltip, .tray-dock, .closed-screen, .default-app-prompt { display: none !important; }
   .workbench, .main, .preview-pane, .preview-scroll {
     display: block !important;
     overflow: visible !important;

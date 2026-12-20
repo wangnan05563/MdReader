@@ -39,6 +39,7 @@
   const POS_PREFIX = 'mdreader.pos.';
   const WINDOW_CONFIG_KEY = 'mdreader.windowConfig';
   const UPDATE_TOKEN_KEY = 'mdreader.updateToken';
+  const DEFAULT_GUIDE_SEEN_KEY = 'mdreader.desktop.defaultGuideSeen';
 
   /* ---------- 开源图标库 Lucide（ISC License）内联路径表 ---------- */
   const ICONS = {
@@ -981,6 +982,7 @@
     windowConfig: null,
     minimized: false,
     updateState: { loading: false, checked: false, result: null },
+    desktop: { active: false, status: null, isDefault: false, busy: false, guideShown: false },
     tooltip: { el: null, current: null, timer: 0 }
   };
 
@@ -1066,6 +1068,16 @@
     els.closedScreen = $('#closedScreen');
     els.closedReopen = $('#closedReopen');
     els.app = $('#app');
+    // 桌面宿主：默认程序引导
+    els.defaultAppPrompt = $('#defaultAppPrompt');
+    els.defaultAppPromptSet = $('#defaultAppPromptSet');
+    els.defaultAppPromptDismiss = $('#defaultAppPromptDismiss');
+    els.defaultAppPromptHelp = $('#defaultAppPromptHelp');
+    els.defaultAppPromptClose = $('#defaultAppPromptClose');
+    els.defaultAppPromptNote = $('#defaultAppPromptNote');
+    els.defaultAppHelp = $('#defaultAppHelp');
+    els.aboutDefaultAppStatus = $('#aboutDefaultAppStatus');
+    els.btnAboutSetDefault = $('#btnAboutSetDefault');
   }
 
   function currentDoc() {
@@ -2305,9 +2317,13 @@
     els.btnCloseApp.focus();
   }
 
-  /** 直接关闭：先尝试 window.close()；浏览器拒绝时展示"已退出"界面 */
+  /** 直接关闭：桌面版通知宿主真正退出；浏览器尝试 window.close()，被拒绝时展示"已退出"界面 */
   function exitApp() {
     flushDraftSave();
+    if (isDesktopHost()) {
+      sendHostCommand('exit-app');
+      return;
+    }
     let closed = false;
     try { window.close(); closed = !!window.closed; } catch (e) { closed = false; }
     if (closed) return;
@@ -2522,6 +2538,7 @@
     if (els.settingsPanel.classList.contains('open')) closeSettings();
     focusBeforeAbout = document.activeElement;
     syncAboutForm();
+    syncDefaultAppUi();
     els.aboutModal.hidden = false;
     if (!state.updateState.checked && !state.updateState.loading) {
       renderUpdateResult({ code: 'idle', message: '点击「检查更新」从 GitHub 获取最新 Release 信息（仅在你点击时联网）。' });
@@ -2539,6 +2556,264 @@
       try { back.focus(); } catch (e) { /* ignore */ }
       focusBeforeAbout = null;
     }
+  }
+
+  /* ======================================================================
+   * 14.5 桌面宿主集成（单文件 exe）：文件打开与默认程序引导
+   * 说明：仅当宿主注入了 window.__MDREADER_HOST_INIT__ 时启用；
+   *       浏览器 / 静态网页模式下默认程序入口显示为不可用提示，不影响现有功能。
+   * ==================================================================== */
+  function isDesktopHost() {
+    return !!(state.desktop && state.desktop.active);
+  }
+
+  function sendHostCommand(command) {
+    try {
+      if (window.ipc && typeof window.ipc.postMessage === 'function') {
+        window.ipc.postMessage(String(command));
+        return true;
+      }
+    } catch (e) { /* ignore */ }
+    return false;
+  }
+
+  function desktopStatusIsDefault(status) {
+    return !!(status && status.isDefault === true);
+  }
+
+  function desktopIsDefaultNow() {
+    return !!(isDesktopHost() && desktopStatusIsDefault(state.desktop.status));
+  }
+
+  function syncDefaultAppUi() {
+    const d = state.desktop || { active: false };
+    const status = d.status || null;
+    const isDefault = !!(d.active && desktopStatusIsDefault(status));
+
+    if (els.aboutDefaultAppStatus) {
+      if (!d.active) {
+        els.aboutDefaultAppStatus.textContent = '当前为网页预览模式；Windows 桌面版可将 MdReader 设为 .md / .markdown 的默认程序。';
+      } else if (isDefault) {
+        els.aboutDefaultAppStatus.textContent = 'MdReader 已是 .md 文件的默认程序，双击 .md 文件即可直接打开。';
+      } else {
+        const md = (status && status.md) || {};
+        const current = md.appName && md.appName !== '未设置' ? md.appName : '';
+        els.aboutDefaultAppStatus.textContent = (current ? '当前 .md 默认程序：' + current + '。' : '尚未设置 .md 文件的默认程序。')
+          + '设为默认后，双击 .md / .markdown 文件即可用 MdReader 打开。';
+      }
+    }
+    if (els.btnAboutSetDefault) {
+      els.btnAboutSetDefault.hidden = !d.active || isDefault;
+      els.btnAboutSetDefault.disabled = !!(d.active && d.busy);
+      els.btnAboutSetDefault.textContent = d.active && d.busy ? '正在打开系统设置…' : '设为默认程序';
+    }
+    if (els.defaultAppPromptSet) {
+      els.defaultAppPromptSet.disabled = !!(d.active && d.busy);
+      els.defaultAppPromptSet.textContent = d.active && d.busy ? '正在打开系统设置…' : '设为默认';
+    }
+  }
+
+  function desktopPromptVisible() {
+    return !!(els.defaultAppPrompt && !els.defaultAppPrompt.hidden);
+  }
+
+  function resetDefaultPromptDetails() {
+    if (els.defaultAppPromptNote) {
+      els.defaultAppPromptNote.hidden = true;
+      els.defaultAppPromptNote.textContent = '';
+    }
+    if (els.defaultAppHelp) els.defaultAppHelp.hidden = true;
+    if (els.defaultAppPromptHelp) els.defaultAppPromptHelp.setAttribute('aria-expanded', 'false');
+  }
+
+  function markDefaultGuideHandled() {
+    if (state.desktop) state.desktop.guideShown = true;
+    safeSet(DEFAULT_GUIDE_SEEN_KEY, '1');
+  }
+
+  function showDefaultPrompt() {
+    if (!isDesktopHost() || desktopIsDefaultNow() || !els.defaultAppPrompt) return;
+    if (state.desktop.guideShown) return;
+    state.desktop.guideShown = true;
+    resetDefaultPromptDetails();
+    syncDefaultAppUi();
+    els.defaultAppPrompt.hidden = false;
+  }
+
+  function hideDefaultPrompt(remember) {
+    if (els.defaultAppPrompt) els.defaultAppPrompt.hidden = true;
+    if (remember !== false) safeSet(DEFAULT_GUIDE_SEEN_KEY, '1');
+  }
+
+  function requestSetDefault() {
+    if (!isDesktopHost() || !state.desktop || state.desktop.busy) return;
+    markDefaultGuideHandled();
+    state.desktop.busy = true;
+    if (els.defaultAppPromptNote && desktopPromptVisible()) {
+      els.defaultAppPromptNote.textContent = '正在打开 Windows「默认应用」设置：请将 MdReader 设为 .md / .markdown 的默认程序，完成后切回本窗口会自动检测。';
+      els.defaultAppPromptNote.hidden = false;
+    }
+    syncDefaultAppUi();
+    if (!sendHostCommand('set-default')) {
+      state.desktop.busy = false;
+      if (els.defaultAppPromptNote && desktopPromptVisible()) {
+        els.defaultAppPromptNote.textContent = '当前环境无法调用 Windows 系统设置，请参考「手动设置方法」完成设置。';
+        els.defaultAppPromptNote.hidden = false;
+      }
+      syncDefaultAppUi();
+      toast('无法自动打开系统设置，请手动设置默认程序', 3600);
+    }
+  }
+
+  function applyDesktopStatus(status) {
+    if (!isDesktopHost() || !state.desktop) return;
+    const wasDefault = state.desktop.isDefault;
+    const wasBusy = state.desktop.busy;
+    state.desktop.status = status || {};
+    state.desktop.isDefault = desktopStatusIsDefault(status);
+    state.desktop.busy = false;
+    if (state.desktop.isDefault) {
+      if (!wasDefault) {
+        markDefaultGuideHandled();
+        if (desktopPromptVisible()) hideDefaultPrompt(false);
+        resetDefaultPromptDetails();
+        toast('已将 MdReader 设为默认程序');
+      }
+    } else if (wasBusy && els.defaultAppPromptNote && desktopPromptVisible()) {
+      els.defaultAppPromptNote.textContent = '暂未检测到默认程序变更：请确认已在系统设置中将 .md 设为 MdReader，或查看「手动设置方法」。';
+      els.defaultAppPromptNote.hidden = false;
+    }
+    syncDefaultAppUi();
+  }
+
+  function handleSetDefaultResult(result) {
+    if (!isDesktopHost() || !state.desktop) return;
+    state.desktop.busy = false;
+    const ok = !!(result && result.ok);
+    if (result && result.status) {
+      const wasDefault = state.desktop.isDefault;
+      state.desktop.status = result.status;
+      state.desktop.isDefault = desktopStatusIsDefault(result.status);
+      if (state.desktop.isDefault && !wasDefault) {
+        markDefaultGuideHandled();
+        if (desktopPromptVisible()) hideDefaultPrompt(false);
+        resetDefaultPromptDetails();
+        toast('已将 MdReader 设为默认程序');
+      }
+    }
+    if (!ok) {
+      const msg = (result && result.error) ? String(result.error) : '未知错误';
+      if (els.defaultAppPromptNote && desktopPromptVisible()) {
+        els.defaultAppPromptNote.textContent = '打开 Windows 默认应用设置失败：' + msg + '。可参考「手动设置方法」手动选择 MdReader.exe。';
+        els.defaultAppPromptNote.hidden = false;
+      } else {
+        toast('打开系统设置失败：' + msg, 4800);
+      }
+    } else if (!state.desktop.isDefault && els.defaultAppPromptNote && desktopPromptVisible()) {
+      els.defaultAppPromptNote.textContent = '已打开 Windows「默认应用」设置：请选择 MdReader，或按「手动设置方法」在文件属性中指定 MdReader.exe。完成后切回本窗口会自动检测。';
+      els.defaultAppPromptNote.hidden = false;
+    }
+    syncDefaultAppUi();
+  }
+
+  function showHostErrors(errors) {
+    (Array.isArray(errors) ? errors : []).forEach((err) => {
+      if (!err) return;
+      const p = String(err.path || '');
+      const r = String(err.reason || '无法打开文件');
+      toast((p ? '无法打开 ' + p + '：' : '') + r, 4800);
+    });
+  }
+
+  function openDesktopFiles(files) {
+    const list = Array.isArray(files) ? files : [];
+    let lastId = null;
+    let openedCount = 0;
+    let emptyCount = 0;
+    list.forEach((file) => {
+      if (!file || typeof file.content !== 'string') return;
+      const name = String(file.name || '未命名.md');
+      const size = Number(file.size) || 0;
+      if (size > MAX_FILE_BYTES) {
+        toast('文件超过 5 MB，暂不支持：' + name, 3600);
+        return;
+      }
+      if (!file.content.trim()) emptyCount++;
+      const filePath = String(file.path || '');
+      const existing = filePath ? state.docs.find((d) => d.kind === 'local' && d.desktopPath === filePath) : null;
+      if (existing) {
+        existing.name = name;
+        existing.content = file.content;
+        existing.size = size;
+        existing.lastModified = 0;
+        lastId = existing.id;
+      } else {
+        const id = 'desktop-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+        state.docs.push({
+          id: id, name: name, kind: 'local', badge: '本地', original: null,
+          content: file.content, size: size, lastModified: 0, desktopPath: filePath
+        });
+        lastId = id;
+      }
+      openedCount++;
+    });
+    if (lastId) {
+      activateDoc(lastId);
+      const openedDoc = state.docs.find((d) => d.id === lastId);
+      toast(openedCount > 1 ? '已打开 ' + openedCount + ' 个文件' : '已打开 ' + (openedDoc ? openedDoc.name : '文件'));
+      if (emptyCount) toast('有 ' + emptyCount + ' 个文件内容为空');
+    }
+    return lastId;
+  }
+
+  function handleHostFilePayload(payload) {
+    if (!isDesktopHost()) return;
+    const data = payload || {};
+    const opened = openDesktopFiles(data.files);
+    showHostErrors(data.errors);
+    if (data.launchedWithFile && opened && !state.desktop.isDefault && safeGet(DEFAULT_GUIDE_SEEN_KEY) !== '1') {
+      showDefaultPrompt();
+    }
+  }
+
+  function initDesktopHost() {
+    const host = window.__MDREADER_HOST_INIT__;
+    if (!host || host.isDesktop !== true) {
+      state.desktop = { active: false, status: null, isDefault: false, busy: false, guideShown: false };
+      syncDefaultAppUi();
+      return;
+    }
+    state.desktop = {
+      active: true,
+      version: host.version || '',
+      exePath: host.exePath || '',
+      status: host.defaultStatus || {},
+      isDefault: desktopStatusIsDefault(host.defaultStatus),
+      busy: false,
+      guideShown: false
+    };
+    window.MdReaderDesktop = {
+      receiveHostFiles: function (payload) { handleHostFilePayload(payload); },
+      hostUpdateDefaultStatus: function (status) { applyDesktopStatus(status); },
+      hostSetDefaultResult: function (result) { handleSetDefaultResult(result); },
+      setDragActive: function (active) { if (els.dropOverlay) els.dropOverlay.hidden = !active; },
+      getHostState: function () {
+        return {
+          isDefault: !!state.desktop.isDefault,
+          busy: !!state.desktop.busy,
+          guideShown: !!state.desktop.guideShown,
+          promptVisible: desktopPromptVisible(),
+          guideSeen: safeGet(DEFAULT_GUIDE_SEEN_KEY) === '1',
+          docCount: state.docs.length,
+          currentName: currentDoc() ? currentDoc().name : ''
+        };
+      }
+    };
+    if (Array.isArray(host.files) && host.files.length) openDesktopFiles(host.files);
+    showHostErrors(host.errors);
+    const shouldGuide = !!(host.launchedWithFile && !state.desktop.isDefault && safeGet(DEFAULT_GUIDE_SEEN_KEY) !== '1');
+    if (shouldGuide) setTimeout(showDefaultPrompt, 300);
+    syncDefaultAppUi();
   }
 
   /* ======================================================================
@@ -2956,6 +3231,20 @@
     const closedCloseTabBtn = $('#closedCloseTab');
     if (closedCloseTabBtn) closedCloseTabBtn.addEventListener('click', () => { try { window.close(); } catch (e) { /* ignore */ } });
 
+    // 桌面版：默认程序引导交互
+    if (els.defaultAppPromptSet) els.defaultAppPromptSet.addEventListener('click', requestSetDefault);
+    if (els.btnAboutSetDefault) els.btnAboutSetDefault.addEventListener('click', requestSetDefault);
+    if (els.defaultAppPromptDismiss) els.defaultAppPromptDismiss.addEventListener('click', () => hideDefaultPrompt(true));
+    if (els.defaultAppPromptClose) els.defaultAppPromptClose.addEventListener('click', () => hideDefaultPrompt(true));
+    if (els.defaultAppPromptHelp) {
+      els.defaultAppPromptHelp.addEventListener('click', () => {
+        if (!els.defaultAppHelp) return;
+        const show = els.defaultAppHelp.hidden;
+        els.defaultAppHelp.hidden = !show;
+        els.defaultAppPromptHelp.setAttribute('aria-expanded', String(show));
+      });
+    }
+
     // 拖拽打开文件
     let dragDepth = 0;
     const hasFiles = (e) => !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') !== -1);
@@ -3067,6 +3356,7 @@
     const lastId = safeGet(LAST_DOC_KEY);
     const last = state.docs.find((d) => d.id === lastId && d.kind === 'sample');
     activateDoc(last ? last.id : state.docs[0].id);
+    initDesktopHost();
   }
 
   if (document.readyState === 'loading') {

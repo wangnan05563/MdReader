@@ -1,20 +1,22 @@
 # 构建与一键发布说明
 
-> 适用版本：MdReader v1.1.0（构建脚本自 `20261220-001` 起启用当日递增构建号）
-> 关联任务：T09189（构建打包.bat）、T09190（构建脚本优化）、T09192（一键发布.bat）、T09182（scripts 目录规范）
+> 适用版本：MdReader v1.1.0（构建脚本自 `20261220-001` 起启用当日递增构建号；自 `20261220-006` 起同时产出单文件桌面版 `MdReader.exe`）
+> 关联任务：T09189（构建打包.bat）、T09190（构建脚本优化）、T09192（一键发布.bat）、T09182（scripts 目录规范）、T09207（单文件 exe + 拖拽/命令行打开 + 默认程序引导）
 
 ## 1. 文件清单
 
 | 文件 | 编码 / 换行 | 作用 |
 | --- | --- | --- |
-| `package.json` | UTF-8（无 BOM） | 根配置：`version` 字段由构建脚本写回为当日递增构建号（`YYYYMMDD-NNN`），`scripts` 提供 npm 别名 |
+| `package.json` | UTF-8（无 BOM） | 根配置：`version` 字段由构建脚本写回为当日递增构建号（`YYYYMMDD-NNN`），`scripts` 提供 npm 别名（`build` / `build:exe` / `verify:desktop` 等） |
 | `scripts/build-config.json` | UTF-8（无 BOM） | 构建/发布的全部可变参数：项目名、包含清单、测试命令、标签前缀、token 环境变量候选等（脚本内不写死项目名与路径） |
 | `scripts/构建打包.bat` | **纯 ASCII / 无 BOM / CRLF** | 双击入口：`chcp 65001` 后调用 `build-package.ps1`，透传全部参数；`NOPAUSE=1` 可跳过结尾暂停 |
-| `scripts/build-package.ps1` | **UTF-8 with BOM / CRLF** | 构建逻辑（PS 5.1 兼容）：版本号生成 → 测试 → 清空 release → 组装 → 压缩 → 自检 → 日志 |
+| `scripts/build-package.ps1` | **UTF-8 with BOM / CRLF** | 构建逻辑（PS 5.1 兼容）：版本号生成 → 测试 → 清空 release → 组装静态包 → 构建单文件 exe → 压缩 → 自检 → 日志；`-SkipExe` 可跳过桌面版 |
+| `scripts/build-exe.ps1` | **UTF-8 with BOM / CRLF** | 单文件桌面版独立构建：检测 Rust → `cargo test` → `cargo build --release` → 复制 `release/MdReader.exe` 并写 `.sha256` → `--version` / `--print-default-status` 冒烟自检 |
 | `scripts/一键发布.bat` | **纯 ASCII / 无 BOM / CRLF** | 双击入口：调用 `publish-release.ps1`，透传全部参数 |
 | `scripts/publish-release.ps1` | **UTF-8 with BOM / CRLF** | 发布逻辑：环境检测 → 构建 → 版本/说明 → git commit/tag/push → GitHub Release → 校验汇总 |
 | `scripts/verify-scripts.ps1` | UTF-8 with BOM / CRLF | 编码与语法门禁：校验 `.bat` ASCII/无 BOM/CRLF、`.ps1` BOM/CRLF/语法、`.json` 可解析 |
 | `scripts/.build-seq.json` | UTF-8（无 BOM） | 当日序号状态（`date` / `seq` / `version`），随仓库提交以保持多机连续编号 |
+| `desktop/Cargo.toml`、`Cargo.lock`、`build.rs`、`src/` | UTF-8（无 BOM） | Rust 桌面宿主工程（`mdreader-desktop` v1.1.0，bin 名 `MdReader`）：`tao 0.38` + `wry 0.58` + `winreg` + `encoding_rs` + `windows-sys`；`include_bytes!` 内嵌 `docs/demo` 三文件，`winresource` 嵌入图标与版本资源；`opt-level="z" + lto + strip` 产出约 0.9 MB 单 exe |
 
 > **关于「.bat 使用 UTF-8 with BOM」的取舍**：CMD 解析 `.bat` 时不识别 BOM（会把它当成 `@echo off` 前的乱码命令报错），且非 ASCII 字节按系统 OEM 代码页解析必然乱码。因此按 `create-bat` 规范采用
 > **「纯 ASCII .bat 薄入口 + UTF-8 with BOM .ps1 承载全部中文逻辑」**：`.bat` 只做 `chcp 65001` 与转发；所有中文提示、交互、日志都在 UTF-8 BOM 的 `.ps1` 中。编码要求实质落在承载中文的脚本上，同时保证 Windows 10/11 CMD 双击可用。
@@ -30,33 +32,51 @@
 ## 3. 构建打包（`scripts\构建打包.bat`）
 
 ```bat
-scripts\构建打包.bat                 :: 完整构建：语法检查 + 两套回归测试 + 打包
+scripts\构建打包.bat                 :: 完整构建：语法检查 + 回归测试 + cargo test + 静态 zip 与单文件 MdReader.exe
 scripts\构建打包.bat -SkipTests      :: 跳过自动化测试（仅组装产物）
+scripts\构建打包.bat -SkipExe        :: 跳过单文件桌面版构建（只产出静态 zip，无需 Rust 工具链）
 set NOPAUSE=1 && scripts\构建打包.bat :: 自动化调用时不暂停
 ```
 
-脚本内 7 步（任一步失败打印原因并返回非 0 退出码）：
+脚本内 8 步（任一步失败打印原因并返回非 0 退出码）：
 
-1. **环境与目录检测**：配置文件、必需源文件、Node.js 可用性
+1. **环境与目录检测**：配置文件、必需源文件（含 `desktop/Cargo.toml`）、Node.js 与 `cargo` 可用性（`-SkipExe` 时无需 cargo）
 2. **生成当日递增构建号并写回 `package.json`**，更新 `scripts/.build-seq.json`
-3. **语法检查与自动化测试**：`node --check docs/demo/app.js`、`node tests/verify.js`、`node tests/verify-extended.js`
+3. **语法检查与自动化测试**：`node --check docs/demo/app.js`、`node tests/verify.js`、`node tests/verify-extended.js`、`node tests/verify-desktop.js --mock-only`、`cargo test --manifest-path desktop/Cargo.toml`
 4. **清空并重建 `release/`**（幂等；目录被占用时给出明确报错）
 5. **组装 `release/MdReader-<version>/`**：`index.html` / `app.js` / `styles.css`、`README.md`、`docs/PRD.md`、`docs/GITHUB_SETUP.md`、`docs/LOGO.md`、`assets/logo/`、`assets/social/`，并生成 `version.json`（version / commit / builtAt / 文件清单）
-6. **压缩 `release/MdReader-<version>.zip`**，生成 `.sha256` 与 `latest.json`（version / zip / size / sha256 / commit / builtAt）
-7. **产物完整性自检**：用 .NET `ZipFile` 打开压缩包，校验 `index.html`、`app.js`、`styles.css`、`version.json` 存在且非空、`version.json` 版本一致、`index.html` 无外链 `<script src="//...">`（零依赖约束）
+6. **构建单文件桌面版**：`cargo build --manifest-path desktop/Cargo.toml --release` → 复制为 `release/MdReader.exe` 并写 `MdReader.exe.sha256`（`-SkipExe` 时跳过）
+7. **压缩 `release/MdReader-<version>.zip`**，生成 `.sha256` 与 `latest.json`（version / zip / size / sha256 / commit / builtAt；含 exe 时追加 `exe` / `exeSize` / `exeSha256`）
+8. **产物完整性自检**：用 .NET `ZipFile` 打开压缩包，校验 `index.html`、`app.js`、`styles.css`、`version.json` 存在且非空、`version.json` 版本一致、`index.html` 无外链 `<script src="//...">`（零依赖约束）；对 `MdReader.exe` 校验 PE `MZ` 头、体积 ≥ 500 KB、`--version` 输出以 `MdReader ` 开头（用重定向文件捕获，避免 PS 5.1 无法读取 GUI 子系统 stdout）
 
 产物全部落在 `release/`（已在 `.gitignore` 中忽略）：
 
 ```
 release/
-├─ MdReader-20261220-001/            # 展开目录（可直接双击 index.html 使用）
-├─ MdReader-20261220-001.zip         # 发布包（顶层目录 MdReader-20261220-001/）
-├─ MdReader-20261220-001.zip.sha256  # 校验值
+├─ MdReader.exe                      # 单文件桌面版（免安装，内嵌界面资源，双击/拖拽/命令行使用）
+├─ MdReader.exe.sha256               # 单文件校验值
+├─ MdReader-20261220-006/            # 展开目录（纯静态网页版，可直接双击 index.html 使用）
+├─ MdReader-20261220-006.zip         # 静态网页发布包（顶层目录 MdReader-20261220-006/）
+├─ MdReader-20261220-006.zip.sha256  # 校验值
 ├─ latest.json                       # 最新一次构建的机器可读元数据（发布脚本读取）
 └─ build.log                         # 最近一次构建完整日志
 ```
 
-> 实现备注：SHA256 与压缩/校验使用 .NET（`SHA256`、`ZipFile`）实现，不依赖 `Get-FileHash` / `Compress-Archive` 等模块命令，避免受限或被父进程污染 `PSModulePath` 的 Windows PowerShell 5.1 环境下命令缺失。
+> 实现备注：SHA256 与压缩/校验使用 .NET（`SHA256`、`ZipFile`）实现，不依赖 `Get-FileHash` / `Compress-Archive` 等模块命令，避免受限或被父进程污染 `PSModulePath` 的 Windows PowerShell 5.1 环境下命令缺失。外部命令（Node / cargo）在 PS 5.1 下通过临时 `$ErrorActionPreference='Continue'` + `$LASTEXITCODE` 判定结果，避免 cargo 写往 stderr 的编译进度被误判为异常。
+
+### 3.1 单文件桌面版单独构建（`scripts/build-exe.ps1`）
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-exe.ps1
+# 或 npm run build:exe；支持 -SkipTests / -OutputDir <目录>
+```
+
+- **环境要求**：Rust 工具链（当前实测 rustc/cargo 1.97.1 + MSVC Build Tools + Windows SDK；依赖镜像已配置在 `~/.cargo/config.toml` rsproxy）、Windows 10/11 自带的 WebView2 Runtime（当前机器 159.0.4402.72）。
+- **5 步流程**：检测 cargo 与 `desktop/Cargo.toml` → `cargo test`（12 项单元测试）→ `cargo build --release` → 复制 `release/MdReader.exe` + `.sha256` → `--version` / `--print-default-status` 冒烟自检。
+- **运行机制**：Rust 宿主（`tao` 窗口 + `wry` WebView2）通过自定义协议 `mdreader://localhost/index.html`（WebView2 实际映射为 `http://mdreader.localhost/index.html`）提供 `include_bytes!` 内嵌的 `index.html` / `styles.css` / `app.js`；启动时读取命令行文件或响应原生拖拽，将内容通过 `window.__MDREADER_HOST_INIT__` 与 `window.MdReaderDesktop.receiveHostFiles(...)` 注入页面；页面通过 `window.ipc.postMessage('set-default' | 'refresh-default-status' | 'exit-app')` 调用宿主能力。
+- **环境变量**（便于隔离测试与排障）：`MDREADER_DATA_DIR` 覆盖 WebView2 数据目录（默认 `%LOCALAPPDATA%\MdReader\WebView2`）；`MDREADER_WEBVIEW_ARGS` 追加浏览器参数（如 `--remote-debugging-port=9333` 供自动化测试）；`MDREADER_DEVTOOLS=1` 开启开发者工具。
+- **默认程序行为**：首次以文件方式启动且 `.md` 默认程序不是 MdReader 时，左下角显示非阻塞引导卡片（可展开「手动设置方法」）；点击「设为默认 / 设为默认程序」才向 `HKCU\Software\Classes\MdReader.md`、`.md/.markdown\OpenWithProgids`、`Applications\MdReader.exe`、`HKCU\Software\MdReader\Capabilities`、`HKCU\Software\RegisteredApplications` 登记当前用户关联并打开 `ms-settings:defaultapps?registeredAppUser=MdReader`；不修改受保护的 `UserChoice`。点击「暂不设置/关闭/设为默认」后写入 localStorage `mdreader.desktop.defaultGuideSeen=1`，后续带文件启动不再提示；窗口重新获得焦点时自动复检默认程序状态，若已成为默认则隐藏引导并提示「已将 MdReader 设为默认程序」。
+- **文件安全**：命令行/拖拽仅接受带盘符的本地 `.md` / `.markdown` 普通文件，拒绝 UNC、URL、`..` 上级穿越、无盘符根路径、目录、非 Markdown 与 > 5 MB 文件；UTF-8 / UTF-16 BOM 自动识别，非法 UTF-8 回退 GB18030。
 
 ## 4. 一键发布（`scripts\一键发布.bat`）
 
@@ -78,7 +98,7 @@ scripts\一键发布.bat -SkipBuild -Yes                  :: 复用 release/ 既
 6 步流程（每步失败立即打印原因并以非 0 退出码中止，关键输出同时写入 `release/publish.log`）：
 
 1. **环境检测**：`git`、仓库目录与关键文件、当前分支（游离 HEAD 拒绝）、`origin` 解析出 `owner/repo`、发布凭据（`GH_TOKEN`/`GITHUB_TOKEN` 环境变量优先，其次 `gh` CLI）
-2. **执行构建打包**：调用 `build-package.ps1` 并校验 `release/latest.json` 与发布包存在
+2. **执行构建打包**：调用 `build-package.ps1` 并校验 `release/latest.json` 与发布包存在（`latest.json` 已包含 `exe` / `exeSize` / `exeSha256` 字段）
 3. **确认发布版本与发布说明**：校验版本号格式；发布说明取自 `release/release-notes-<tag>.md`，不存在则按最近 20 条提交自动生成
 4. **Git**：`git add -A` → 有变更则 `git commit -m "release: v<tag>"` → `git tag -a v<tag>`（已存在则中止）→ `git push origin <branch>` → `git push origin v<tag>`
 5. **GitHub Release**：凭据来自环境变量时走 REST API（`POST /repos/{owner}/{repo}/releases` + `POST uploads.github.com/.../assets?name=<zip>`，`Content-Type: application/zip`）；仅安装 `gh` 时走 `gh release create`。**幂等**：该标签已有 Release 则复用，同名资产已存在则跳过上传
@@ -98,13 +118,17 @@ scripts\一键发布.bat -Yes
 
 | # | 验证项 | 命令 | 预期 | 实测 |
 | --- | --- | --- | --- | --- |
-| V1 | 脚本编码/语法门禁 | `powershell -File scripts\verify-scripts.ps1` | 7 项全 PASS，退出 0 | 通过 7 / 失败 0 |
-| V2 | 完整构建（含两套回归） | `set NOPAUSE=1 && scripts\构建打包.bat` | 版本 `20261220-002`；verify 31/31、verify-extended 63/63；zip + sha256 + latest.json；退出 0 | 通过（zip 687,456 字节） |
-| V3 | 当日递增连续性 | 再次运行构建 | 版本号 +1，`package.json` 回显校验通过 | `20261220-002` → `20261220-003` → `20261220-004` |
-| V4 | 删除 release 后从零重建 | 删除 `release/`，在 `C:\` 下执行 `scripts\构建打包.bat -SkipTests` | 重新生成 `release/MdReader-20261220-003` 与 zip，退出 0 | 通过 |
+| V1 | 脚本编码/语法门禁 | `powershell -File scripts\verify-scripts.ps1` | 8 项全 PASS，退出 0 | 通过 8 / 失败 0 |
+| V2 | 完整构建（含全部自动化测试与单文件 exe） | `set NOPAUSE=1 && scripts\构建打包.bat` | 版本 `20261220-006`；verify 31/31、verify-extended 63/63、verify-desktop `--mock-only` 14/14、cargo 12/12；zip + MdReader.exe + sha256 + latest.json；退出 0 | 通过（zip 696,919 字节；MdReader.exe 952,320 字节 / 0.91 MB；SHA256 `ad1e6077…d22be`） |
+| V3 | 当日递增连续性 | 再次运行构建 | 版本号 +1，`package.json` 回显校验通过 | `20261220-001` → … → `20261220-005` → `20261220-006` |
+| V4 | 删除 release 后从零重建 | 删除 `release/`，在 `C:\` 下执行 `scripts\构建打包.bat -SkipTests` | 重新生成 `release/MdReader-<version>` 与 zip，退出 0 | 通过（T09190 历史记录） |
 | V5 | 一键发布预演 | `set GH_TOKEN=<token> && scripts\一键发布.bat -DryRun -Yes -SkipBuild` | 打印 git 与 Release 计划，不做任何远端变更，退出 0 | 通过（未提交/未推送/未上传） |
 | V6 | 无凭据中止 | 清空 `GH_TOKEN`/`GITHUB_TOKEN` 后执行 `scripts\一键发布.bat -Yes -SkipBuild` | 第 1 步中止，提示配置凭据，退出 1 | 通过 |
 | V7 | 非法版本号 | `publish-release.ps1 -Version "bad version!" -DryRun -Yes -SkipBuild` | 第 3 步中止，提示格式非法，退出 1 | 通过 |
+| V8 | 单独构建单文件 exe | `powershell -File scripts\build-exe.ps1` | cargo test 12/12；产出 `release/MdReader.exe`；`--version` 输出 `MdReader 1.1.0`；退出 0 | 通过（952,320 字节；文件版本 1.1.0.0 / 产品名 MdReader；首次遇到 PS 5.1 将 cargo stderr 误判异常的问题已修复并复测通过） |
+| V9 | 桌面端宿主桥接模拟 | `node tests/verify-desktop.js --mock-only` | 14/14：引导条件、暂不设置、已默认不提示、设为默认成功/失败、关于入口、拖入文件/错误、遮罩、退出 IPC | 通过 14 / 失败 0 |
+| V10 | 真实 exe CDP 实测 | `node tests/verify-desktop.js --exe release\MdReader.exe --screenshots docs\marketing\screenshots` | 21/21：带 `.md` 启动渲染并展示引导、手动设置展开/收起、暂不设置后同 profile 重启不重复提示、无参数启动不弹、非法参数（缺失/非 md/`..`/未知参数）全部拒绝并 toast、`exit-app` 返回 0 | 通过 21 / 失败 0；截图 `08-desktop-default-guide.png`、`09-desktop-guide-dismissed.png`、`10-desktop-about-default.png` |
+| V11 | 真实点击「设为默认」 | 启动 release exe 带 `.md`，CDP 点击 `#defaultAppPromptSet` | IPC 返回 `ok:true`，提示「已打开 Windows「默认应用」设置…」，注册表命令指向 release exe，系统设置窗口打开 | 通过：`MdReader.md`/`Applications\MdReader.exe` 命令与 `Capabilities.ApplicationIcon` 均更新为 `D:\Code\MdReader\release\MdReader.exe`，提示文案切换成功，截图 `11-desktop-set-default-opened.png`（未修改默认 UserChoice，测试后已关闭打开的系统设置窗口） |
 
 `release/` 目录为一次性产物目录，可随时整体删除，重新运行构建脚本即可从零重建。
 
@@ -115,3 +139,7 @@ scripts\一键发布.bat -Yes
 - **`git push` 失败**：本地提交与标签已保留；修复网络/权限后执行 `git push origin <branch>` 与 `git push origin v<tag>` 补推，或 `git tag -d v<tag>` 后重跑发布脚本。
 - **GitHub Release 返回 422 / 401 / 403**：检查 token 是否具备 `repo`（或细粒度 `Contents: Read and write`）权限、`v<tag>` 是否已成功推送、标签是否已存在同名 Release。
 - **只想本地验证不想发布**：使用 `scripts\构建打包.bat` 或 `scripts\一键发布.bat -DryRun -Yes`。
+- **只想要单文件桌面版**：运行 `npm run build:exe`（或 `scripts\build-exe.ps1`），产物为 `release\MdReader.exe`，复制到任意目录即可双击使用；无需安装 .NET / Node / Python，依赖系统 WebView2 Runtime。
+- **构建时报 `未找到 cargo`**：安装 Rust（<https://rustup.rs>）并确保 `%USERPROFILE%\.cargo\bin` 在 PATH；只构建静态网页包可运行 `scripts\构建打包.bat -SkipExe`。
+- **默认程序引导未出现**：仅在「以文件方式启动 + `.md` 默认程序不是 MdReader + 未点过暂不设置」时出现；可在「关于 → 默认打开方式」查看当前 `.md` 默认程序并点击「设为默认程序」。若已是默认程序，带文件启动不会重复提示。
+- **想重置引导标记做演示**：桌面版数据目录 `%LOCALAPPDATA%\MdReader\WebView2`（或 `MDREADER_DATA_DIR` 指定目录）内的站点数据中清除 localStorage 键 `mdreader.desktop.defaultGuideSeen`；测试时建议用独立 `MDREADER_DATA_DIR` 隔离。

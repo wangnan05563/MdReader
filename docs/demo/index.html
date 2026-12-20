@@ -95,6 +95,31 @@
       </div>
     </header>
 
+    <!-- 默认程序引导（仅 Windows 桌面版首次通过文件打开且未设为默认时出现；非阻塞，不遮挡文档阅读） -->
+    <aside class="default-app-prompt" id="defaultAppPrompt" role="region" aria-labelledby="defaultAppPromptTitle" aria-live="polite" hidden>
+      <span class="default-app-prompt-icon" aria-hidden="true"><span class="ico" data-icon="appWindow"></span></span>
+      <div class="default-app-prompt-body">
+        <strong id="defaultAppPromptTitle">将 MdReader 设为默认 Markdown 打开方式？</strong>
+        <p id="defaultAppPromptDesc">检测到系统尚未把 MdReader 设为 .md 默认程序。设为默认后，双击或拖拽 .md / .markdown 文件都能直接用 MdReader 阅读。</p>
+        <p class="default-app-prompt-note" id="defaultAppPromptNote" hidden></p>
+        <div class="default-app-prompt-actions">
+          <button class="btn primary sm" id="defaultAppPromptSet" type="button">设为默认</button>
+          <button class="btn ghost sm" id="defaultAppPromptDismiss" type="button">暂不设置</button>
+          <button class="btn ghost sm" id="defaultAppPromptHelp" type="button" aria-expanded="false" aria-controls="defaultAppHelp">手动设置方法</button>
+        </div>
+        <div class="default-app-help" id="defaultAppHelp" hidden>
+          <p>如果系统设置页没有直接显示 MdReader，可任选一种方式：</p>
+          <ol>
+            <li>在 Windows「设置 → 应用 → 默认应用」中搜索 <b>MdReader</b>，点击「设为默认值」；</li>
+            <li>右键任意 <code>.md</code> 文件 →「打开方式」→「选择其他应用」→ 选择 <b>MdReader.exe</b>，并勾选「始终使用此应用」。</li>
+          </ol>
+        </div>
+      </div>
+      <button class="icon-btn sm default-app-prompt-close" id="defaultAppPromptClose" type="button" aria-label="关闭默认程序提示" data-tooltip="暂不设置|关闭提示，之后可在「关于」中重新设置">
+        <span class="ico" data-icon="x"></span>
+      </button>
+    </aside>
+
     <!-- ===== 工作区 ===== -->
     <div class="workbench">
 
@@ -343,11 +368,19 @@
       </div>
 
       <ul class="about-facts">
-        <li><span class="ico" data-icon="package"></span><span>发布形态：纯静态网页（docs/demo），可离线运行；构建产物为 zip 归档，构建号形如 20261220-001</span></li>
+        <li><span class="ico" data-icon="package"></span><span>发布形态：Windows 单文件桌面版 MdReader.exe（内嵌界面资源、免安装）与纯静态网页（docs/demo）；另提供 zip 归档</span></li>
         <li><span class="ico" data-icon="bookOpen"></span><span>开源协议：MIT · 开源图标：Lucide（ISC License，https://lucide.dev）</span></li>
         <li><span class="ico" data-icon="shieldCheck"></span><span>隐私：文档、草稿、设置仅保存在浏览器本地（localStorage），不上传任何服务器</span></li>
         <li><span class="ico" data-icon="house"></span><span>项目地址：<a class="about-link" id="aboutRepoLink" href="https://github.com/wangnan05563/MdReader" target="_blank" rel="noopener noreferrer">github.com/wangnan05563/MdReader</a></span></li>
       </ul>
+
+      <section class="about-default-app" aria-labelledby="defaultAppSectionTitle">
+        <h3 class="about-section-title" id="defaultAppSectionTitle"><span class="ico" data-icon="appWindow"></span>默认打开方式</h3>
+        <p class="about-default-status" id="aboutDefaultAppStatus">当前为网页预览模式；Windows 桌面版可将 MdReader 设为 .md / .markdown 的默认程序。</p>
+        <div class="about-default-actions">
+          <button class="btn primary sm" id="btnAboutSetDefault" type="button" hidden>设为默认程序</button>
+        </div>
+      </section>
 
       <section class="about-update" aria-labelledby="updateTitle">
         <h3 class="about-section-title" id="updateTitle"><span class="ico" data-icon="refreshCw"></span>版本更新</h3>

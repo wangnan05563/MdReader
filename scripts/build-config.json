@@ -18,6 +18,12 @@
       { "from": "assets/logo", "to": "{staging}/assets/logo" },
       { "from": "assets/social", "to": "{staging}/assets/social" }
     ],
+    "exe": {
+      "enabled": true,
+      "cargoManifest": "desktop/Cargo.toml",
+      "targetBinary": "desktop/target/release/MdReader.exe",
+      "outputName": "MdReader.exe"
+    },
     "zipName": "{name}-{version}.zip",
     "latestFile": "latest.json",
     "logFile": "build.log",
@@ -25,13 +31,16 @@
       "docs/demo/index.html",
       "docs/demo/app.js",
       "docs/demo/styles.css",
+      "desktop/Cargo.toml",
       "package.json"
     ],
-    "requiredTools": ["node"],
+    "requiredTools": ["node", "cargo"],
     "testCommands": [
       { "exe": "node", "args": ["--check", "docs/demo/app.js"], "title": "语法检查 docs/demo/app.js" },
       { "exe": "node", "args": ["tests/verify.js"], "title": "基线回归测试 tests/verify.js" },
-      { "exe": "node", "args": ["tests/verify-extended.js"], "title": "扩展验证测试 tests/verify-extended.js" }
+      { "exe": "node", "args": ["tests/verify-extended.js"], "title": "扩展验证测试 tests/verify-extended.js" },
+      { "exe": "node", "args": ["tests/verify-desktop.js", "--mock-only"], "title": "桌面端宿主桥接验证 tests/verify-desktop.js" },
+      { "exe": "cargo", "args": ["test", "--manifest-path", "desktop/Cargo.toml"], "title": "桌面端单元测试 desktop/" }
     ]
   },
   "publish": {

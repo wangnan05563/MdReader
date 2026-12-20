@@ -1,0 +1,28 @@
+[package]
+name = "mdreader-desktop"
+version = "1.1.0"
+edition = "2021"
+description = "MdReader 单文件 Windows 桌面宿主（WebView2）"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "MdReader"
+path = "src/main.rs"
+
+[dependencies]
+tao = "0.38"
+wry = "0.58"
+winreg = "0.56"
+encoding_rs = "0.8"
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

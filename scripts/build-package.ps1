@@ -6,11 +6,12 @@
 .DESCRIPTION
     1. 环境与目录检测
     2. 生成当日递增构建号（YYYYMMDD-NNN，同一天从 001 起递增、跨天重置），写回根 package.json 的 version 并回显校验
-    3. 语法检查 + 自动化测试（tests/verify.js、tests/verify-extended.js）
+    3. 语法检查 + 自动化测试（tests/verify.js、tests/verify-extended.js、desktop Rust 单元测试）
     4. 清空并重建 release/ 目录（一次性产物目录，可整体删除后重建）
     5. 组装 release/MdReader-<version>/（docs/demo 静态站点、README、文档、品牌资产、version.json）
-    6. 压缩 release/MdReader-<version>.zip，生成 .sha256 与 latest.json
-    7. 产物完整性自检（重新解压校验入口文件与版本标记）
+    6. 构建单文件 Windows 桌面版 release/MdReader.exe（内嵌前端与图标资源，LTO + strip）及校验文件
+    7. 压缩 release/MdReader-<version>.zip，生成 .sha256 与 latest.json
+    8. 产物完整性自检（重新解压校验入口文件与版本标记，校验 MdReader.exe 为有效 PE 且可输出版本号）
 
     所有可变参数来自 scripts/build-config.json，脚本内不写死项目名/路径/版本。
 
@@ -23,17 +24,22 @@
 .PARAMETER SkipBump
     不生成新的构建号（沿用 package.json 当前 version），用于本地调试。
 
+.PARAMETER SkipExe
+    跳过单文件桌面版（release/MdReader.exe）构建，仅产出静态站点 zip。
+
 .PARAMETER Quiet
     精简输出（测试子进程输出仍会回显）。
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-package.ps1
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-package.ps1 -SkipTests
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-package.ps1 -SkipExe
 #>
 param(
     [string]$ConfigFile = '',
     [switch]$SkipTests,
     [switch]$SkipBump,
+    [switch]$SkipExe,
     [switch]$Quiet
 )
 
@@ -110,9 +116,16 @@ try {
     $pkgPath = Get-RepoPath ([string]$cfg.project.packageJson)
     $seqPath = Get-RepoPath ([string]$cfg.project.seqStateFile)
     $releaseDir = Get-RepoPath ([string]$cfg.build.releaseDir)
-    $totalSteps = 7
+    $exeCfg = $cfg.build.exe
+    $buildExe = (-not $SkipExe) -and ($null -ne $exeCfg) -and (([string]$exeCfg.enabled) -ne 'false')
+    $totalSteps = if ($buildExe) { 8 } else { 7 }
+    $zipStep = if ($buildExe) { 7 } else { 6 }
+    $verifyStep = if ($buildExe) { 8 } else { 7 }
+    $exeOut = ''
+    $exeSha = ''
+    $exeSize = [int64]0
 
-    # ------------------------------------------------------------------ [1/7]
+    # ------------------------------------------------------------------ [1]
     Write-Step 1 $totalSteps '环境与目录检测'
     if (-not (Test-Path -LiteralPath $pkgPath)) { throw ("找不到 {0}" -f $pkgPath) }
     foreach ($rel in @($cfg.build.requiredFiles)) {
@@ -126,6 +139,14 @@ try {
         Write-Log ("  Node.js：{0}（{1}）" -f $nodeVer, $nodeExe)
     } else {
         Write-Log '  Node.js：未检测到（将跳过自动化测试；建议安装 Node.js 18+）' 'Yellow'
+    }
+    if ($buildExe) {
+        $cargoCmd = Resolve-Tool 'cargo'
+        if (-not $cargoCmd) { throw '未找到 cargo：构建单文件 MdReader.exe 需要 Rust 工具链（https://rustup.rs）；仅构建静态包可加 -SkipExe' }
+        $cargoVer = (& $cargoCmd --version 2>&1 | Select-Object -First 1)
+        Write-Log ("  Rust / Cargo：{0}（{1}）" -f $cargoVer, $cargoCmd)
+    } else {
+        Write-Log '  -SkipExe：跳过单文件桌面版 MdReader.exe 构建' 'Yellow'
     }
     Write-Log ("  配置文件：{0}" -f $ConfigFile)
 
@@ -223,16 +244,24 @@ try {
                 $sw = [System.Diagnostics.Stopwatch]::StartNew()
                 Write-Log ("  > {0}  ({1} {2})  [预计 1~40 秒]" -f $t.Title, (Split-Path -Leaf $t.Exe), ($t.Args -join ' '))
                 $global:LASTEXITCODE = 0
-                & $t.Exe @($t.Args) 2>&1 | ForEach-Object {
-                    $line = [string]$_
-                    if ($Quiet -and ($line -match '^PASS \|')) {
-                        [void]$script:LogLines.Add($line)
-                    } else {
-                        Write-Host ("    " + $line)
-                        [void]$script:LogLines.Add($line)
+                $prevEap = $ErrorActionPreference
+                $code = 1
+                try {
+                    # 部分测试（如 cargo）会向 stderr 输出进度，PS 5.1 在 Stop 模式下会误当异常
+                    $ErrorActionPreference = 'Continue'
+                    & $t.Exe @($t.Args) 2>&1 | ForEach-Object {
+                        $line = [string]$_
+                        if ($Quiet -and ($line -match '^PASS \|')) {
+                            [void]$script:LogLines.Add($line)
+                        } else {
+                            Write-Host ("    " + $line)
+                            [void]$script:LogLines.Add($line)
+                        }
                     }
+                    $code = $LASTEXITCODE
+                } finally {
+                    $ErrorActionPreference = $prevEap
                 }
-                $code = $LASTEXITCODE
                 $sw.Stop()
                 if ($code -ne 0) {
                     throw ("测试失败：{0} 退出码 {1}（耗时 {2:N1}s）。修复后再重新构建。" -f $t.Title, $code, $sw.Elapsed.TotalSeconds)
@@ -302,8 +331,43 @@ try {
     Write-Utf8NoBom -Path $verPath -Text (($verInfo | ConvertTo-Json -Depth 5) + "`n")
     Write-Log ("  已写入 version.json（version={0}，commit={1}，文件 {2} 个）" -f $version, $(if ($commit) { $commit } else { '未知' }), $fileList.Count) 'Green'
 
-    # ------------------------------------------------------------------ [6/7]
-    Write-Step 6 $totalSteps '压缩发布包并生成校验文件'
+    # ------------------------------------------------------------------ [6] 单文件 exe
+    if ($buildExe) {
+        Write-Step 6 $totalSteps '构建单文件桌面版并复制到 release 目录'
+        $cargoExe = Resolve-Tool 'cargo'
+        if (-not $cargoExe) { throw '未找到 cargo：无法构建单文件 MdReader.exe' }
+        $exeManifest = Get-RepoPath ([string]$exeCfg.cargoManifest)
+        $exeBuilt = Get-RepoPath ([string]$exeCfg.targetBinary)
+        if (-not (Test-Path -LiteralPath $exeManifest)) { throw ("找不到桌面端工程：{0}" -f $exeManifest) }
+        Push-Location $RepoRoot
+        $prevEap = $ErrorActionPreference
+        $cargoCode = 1
+        try {
+            $ErrorActionPreference = 'Continue'
+            & $cargoExe build --manifest-path $exeManifest --release 2>&1 | ForEach-Object {
+                $line = [string]$_
+                Write-Host ("    " + $line)
+                [void]$script:LogLines.Add($line)
+            }
+            $cargoCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+            Pop-Location
+        }
+        if ($cargoCode -ne 0) { throw ("cargo build 失败（退出码 {0}）" -f $cargoCode) }
+        if (-not (Test-Path -LiteralPath $exeBuilt)) { throw ("未找到桌面端构建产物：{0}" -f $exeBuilt) }
+        $exeOut = Join-Path $releaseDir ([string]$exeCfg.outputName)
+        Copy-Item -LiteralPath $exeBuilt -Destination $exeOut -Force
+        $exeItem = Get-Item -LiteralPath $exeOut
+        $exeSize = [int64]$exeItem.Length
+        $exeSha = Get-Sha256Hex -Path $exeOut
+        Write-Utf8NoBom -Path ($exeOut + '.sha256') -Text ("{0}  {1}`n" -f $exeSha, [System.IO.Path]::GetFileName($exeOut))
+        Write-Log ("  单文件 exe：{0}（{1:N0} 字节，{2:N2} MB）" -f ([System.IO.Path]::GetFileName($exeOut)), $exeSize, ($exeSize / 1MB)) 'Green'
+        Write-Log ("  SHA256：{0}" -f $exeSha)
+    }
+
+    # ------------------------------------------------------------------ zip
+    Write-Step $zipStep $totalSteps '压缩发布包并生成校验文件'
     $zipName = ([string]$cfg.build.zipName).Replace('{name}', $projectName).Replace('{version}', $version)
     $zipPath = Join-Path $releaseDir $zipName
     New-ZipFromDirectory -SourceDir $stagingDir -ZipPath $zipPath
@@ -321,12 +385,17 @@ try {
         builtAt  = $builtAt
         staging  = $stagingName
     }
+    if ($exeOut) {
+        $latest.exe = [System.IO.Path]::GetFileName($exeOut)
+        $latest.exeSize = $exeSize
+        $latest.exeSha256 = $exeSha
+    }
     Write-Utf8NoBom -Path (Join-Path $releaseDir ([string]$cfg.build.latestFile)) -Text (($latest | ConvertTo-Json -Depth 4) + "`n")
     Write-Log ("  发布包：{0}（{1:N0} 字节）" -f $zipName, $zipItem.Length) 'Green'
     Write-Log ("  SHA256：{0}" -f $sha)
 
-    # ------------------------------------------------------------------ [7/7]
-    Write-Step 7 $totalSteps '产物完整性自检'
+    # ------------------------------------------------------------------ [8]
+    Write-Step $verifyStep $totalSteps '产物完整性自检'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
     try {
@@ -355,6 +424,30 @@ try {
     } finally {
         $zip.Dispose()
     }
+    if ($buildExe) {
+        if (-not $exeOut -or -not (Test-Path -LiteralPath $exeOut)) { throw '缺少单文件 exe 产物：MdReader.exe' }
+        $fs = [System.IO.File]::OpenRead($exeOut)
+        try {
+            $b1 = $fs.ReadByte()
+            $b2 = $fs.ReadByte()
+        } finally {
+            $fs.Dispose()
+        }
+        if ($b1 -ne 0x4D -or $b2 -ne 0x5A) { throw 'MdReader.exe 不是有效的 Windows PE 可执行文件（缺少 MZ 头）' }
+        if ((Get-Item -LiteralPath $exeOut).Length -lt 500KB) { throw 'MdReader.exe 体积异常（过小，可能未成功内嵌资源）' }
+        # release 为 GUI 子系统，PS 5.1 直接捕获其输出为空；改用重定向文件读取
+        $tmpOut = [System.IO.Path]::GetTempFileName()
+        $tmpErr = [System.IO.Path]::GetTempFileName()
+        try {
+            $p = Start-Process -FilePath $exeOut -ArgumentList '--version' -NoNewWindow -Wait -PassThru -RedirectStandardOutput $tmpOut -RedirectStandardError $tmpErr
+            $verText = [System.IO.File]::ReadAllText($tmpOut, [System.Text.Encoding]::UTF8).Trim()
+            $verCode = $p.ExitCode
+        } finally {
+            Remove-Item -LiteralPath $tmpOut, $tmpErr -Force -ErrorAction SilentlyContinue
+        }
+        if ($verCode -ne 0 -or ($verText -notmatch '^MdReader ')) { throw ("MdReader.exe --version 自检失败（退出码 {0}）：{1}" -f $verCode, $verText) }
+        Write-Log ("  exe 校验：PE 头有效、SHA256 文件已生成，{0} 自检通过" -f $verText) 'Green'
+    }
 
     # 写构建日志（release 已重建，日志落地最新一次构建）
     $logPath = Join-Path $releaseDir ([string]$cfg.build.logFile)
@@ -366,6 +459,9 @@ try {
     Write-Log ("  产物目录：{0}" -f $releaseDir)
     Write-Log ("  发布包  ：{0}" -f $zipPath)
     Write-Log ("  校验文件：{0}.sha256" -f $zipName)
+    if ($buildExe -and $exeOut) {
+        Write-Log ("  单文件  ：{0}" -f $exeOut) 'Green'
+    }
     Write-Log '  提示：release 目录是一次性产物目录，可整体删除后重新运行本脚本重建。' 'DarkGray'
     Write-Log '============================================================' 'Green'
     exit 0
