@@ -12,7 +12,7 @@
 - **净**：阅读优先的三栏布局（顶栏 / 侧栏 / 正文 / 状态栏），侧栏、搜索条、设置抽屉按需出现；小屏（≤640px）自动隐藏品牌、专注模式与快捷键等次要顶栏入口，≤360px 隐藏顶栏「打开」按钮（仍可用侧栏「打开」/ `Ctrl+O` / 拖拽），320px 宽度下顶栏可见控件无重叠。
 - **美**：浅色 / 深色 / 护眼暖纸三套主题；字号、行宽、行高、无衬线/衬线字体可调并持久化；界面图标统一采用 [Lucide](https://lucide.dev/) 开源 SVG 图标（52 个，内联渲染，零网络请求），关键按钮带 140ms 延迟的悬浮提示（`data-tooltip="名称|用途"`）。
 - **安**：文档只在本机处理；示例文档草稿、设置与阅读进度仅存于浏览器 localStorage，本地文件仅在内存读取、不写草稿、不写回磁盘；原始 HTML 一律转义，链接协议白名单（拒绝 `javascript:`、`//host`、反斜杠与控制字符混淆），导出 HTML 不含脚本。
-- **单文件桌面版**：`MdReader.exe`（约 0.9 MB，免安装）内嵌 `docs/demo` 全部界面资源，基于 Rust（tao / wry）+ 系统 WebView2 运行；支持双击、拖拽或命令行传入 `.md` / `.markdown` 自动加载并渲染（单文件 ≤ 5 MB，UTF-8 / UTF-16 / GB18030 自动解码，拒绝 UNC、`..` 穿越与非 Markdown 文件）；首次以文件方式启动且 MdReader 非默认程序时展示非阻塞引导卡片，可一键注册并打开 Windows「默认应用」设置，点击「暂不设置」后不再重复提示，已是默认程序时也不提示；关于弹窗内可随时查看状态并重新设置。
+- **单文件桌面版**：`MdReader.exe`（约 0.9 MB，免安装）内嵌 `docs/demo` 全部界面资源，基于 Rust（tao / wry）+ 系统 WebView2 运行；支持双击、拖拽或命令行传入 `.md` / `.markdown` 自动加载并渲染（单文件 ≤ 5 MB，UTF-8 / UTF-16 / GB18030 自动解码，拒绝 UNC、`..` 穿越与非 Markdown 文件）；首次以文件方式启动且 MdReader 非默认程序时展示非阻塞引导卡片，可一键注册并打开 Windows「默认应用」设置，点击「暂不设置」后不再重复提示，已是默认程序时也不提示；关于弹窗内可随时查看状态并重新设置。debug / release 构建统一使用 Windows GUI 子系统，双击、拖拽或文件关联启动均不会弹出 cmd 控制台黑窗，后台辅助命令统一通过 `CREATE_NO_WINDOW` 静默执行。
 - **够用的编辑**：阅读 / 分屏 / 编辑三种模式，60ms 防抖实时预览、滚动同步、16 个工具栏动作、一键整理格式、文内搜索、导出 Markdown / 独立 HTML / 打印。
 - **关于与版本更新**：顶栏「关于」弹窗展示版本、仓库链接与 Lucide 致谢；「检查更新」读取 GitHub Releases（更新源与 API 地址可配置），逐段比较语义化版本与日期构建号（`20261220-002 > 20261220-001`），9 秒超时，404 / 限流 / 超时 / 网络错误均有可读提示；可选访问令牌只存 `sessionStorage`。详见 [docs/GITHUB_SETUP.md](docs/GITHUB_SETUP.md)。
 - **完整的关闭交互**：点击关闭按钮弹出三选一（关闭窗口 / 最小化到托盘 / 退出应用），支持 Esc 关闭与焦点陷阱；最小化后进入底部托盘浮窗，退出后展示可重新进入的已关闭屏。
@@ -59,7 +59,7 @@ assets/
 scripts/
   构建打包.bat          构建入口：生成当日递增构建号 → 测试 → 组装 release/ → 构建单文件 exe → 压缩 → 自检
   build-package.ps1     构建逻辑（UTF-8 BOM，PowerShell 5.1 兼容；-SkipExe 可跳过桌面版）
-  build-exe.ps1         单文件 MdReader.exe 构建脚本：Rust 单元测试 → cargo release → release/MdReader.exe + .sha256 → 冒烟自检
+  build-exe.ps1         单文件 MdReader.exe 构建脚本：Rust 单元测试 → cargo release → release/MdReader.exe + .sha256 → PE GUI 子系统校验 → 冒烟自检
   一键发布.bat          发布入口：构建 → commit/tag/push → GitHub Release（上传 release/ 发布包）
   publish-release.ps1   发布逻辑（凭据仅从 GH_TOKEN/GITHUB_TOKEN 环境变量或 gh CLI 读取）
   build-config.json     构建与发布的可变参数（项目名、包含清单、测试命令、桌面版构建配置、标签前缀等）
@@ -70,7 +70,7 @@ scripts/
 tests/
   verify.js             基线回归验证脚本（31 项断言）
   verify-extended.js    扩展验证脚本（63 项断言，覆盖图标、关于与更新、关闭交互与全部 PRD 功能点）
-  verify-desktop.js     桌面端验证脚本（14 项宿主桥接模拟 + 7 项真实 exe CDP 实测，可加 --screenshots 输出界面截图）
+  verify-desktop.js     桌面端验证脚本（14 项宿主桥接模拟 + 8 项真实 exe CDP 实测，可加 --screenshots 输出界面截图）
 package.json            项目元数据与 npm 脚本别名；version 由构建脚本写回为当日构建号
 release/                构建产物输出目录（gitignore，可整体删除后由脚本重建）
 ```
@@ -108,15 +108,15 @@ release/                构建产物输出目录（gitignore，可整体删除�
 ```bash
 node tests/verify.js                      # 基线回归：本机 Chrome / Edge 无头执行 31 项断言
 node tests/verify-extended.js             # 扩展验证：63 项断言（图标、提示、关于、更新、关闭交互、PRD 全功能）
-node tests/verify-desktop.js              # 桌面端验证：14 项宿主桥接模拟 + 真实 exe E2E（自动查找 release/MdReader.exe，找不到则仅跑模拟层）
+node tests/verify-desktop.js              # 桌面端验证：14 项宿主桥接模拟 + 真实 exe E2E（含 PE GUI 子系统 / 无控制台子进程检查；自动查找 release/MdReader.exe，找不到则仅跑模拟层）
 node tests/verify-desktop.js --exe release/MdReader.exe --screenshots docs/marketing/screenshots   # 指定 exe 并输出实测截图
-cargo test --manifest-path desktop/Cargo.toml   # Rust 单元测试（路径安全、文本解码、默认程序检测等 12 项）
+cargo test --manifest-path desktop/Cargo.toml   # Rust 单元测试（路径安全、文本解码、默认程序检测、静默子进程等 13 项）
 CHROME_PATH="/path/to/chrome" node tests/verify.js      # 指定浏览器路径
 npm run check:scripts                     # 脚本编码/语法门禁（需 Windows PowerShell）
 npm run check:brand                       # 品牌包对比度与令牌自检
 ```
 
-验证脚本只依赖 Node 18+ 内置的 `fetch` / `WebSocket`，无需安装任何依赖；当前结果 **基线 31/31 + 扩展 63/63 + Rust 单元 12/12 + 桌面端 21/21 全部通过**。
+验证脚本只依赖 Node 18+ 内置的 `fetch` / `WebSocket`，无需安装任何依赖；当前结果 **基线 31/31 + 扩展 63/63 + Rust 单元 13/13 + 桌面端 22/22 全部通过**。
 
 ## 构建与发布
 

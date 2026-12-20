@@ -89,6 +89,24 @@ function Get-Sha256Hex {
     return ([System.BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant()
 }
 
+function Get-PeSubsystem {
+    # 读取 PE OptionalHeader.Subsystem：2 = Windows GUI（无控制台窗口），3 = Windows CUI（控制台）
+    param([string]$Path)
+    $fs = [System.IO.File]::OpenRead($Path)
+    $br = New-Object System.IO.BinaryReader($fs)
+    try {
+        $fs.Position = 0x3C
+        $peOffset = $br.ReadInt32()
+        if ($peOffset -lt 0 -or ($peOffset + 0x60) -gt $fs.Length) { throw ("PE 头偏移异常：{0}" -f $peOffset) }
+        # 跳过 PE 签名（4 字节）与 COFF 文件头（20 字节），定位 OptionalHeader.Subsystem（可选头偏移 0x44）
+        $fs.Position = $peOffset + 24 + 0x44
+        return [int]$br.ReadUInt16()
+    } finally {
+        $br.Dispose()
+        $fs.Dispose()
+    }
+}
+
 function New-ZipFromDirectory {
     # 用 .NET ZipFile 实现（不依赖 Compress-Archive 模块，兼容受限/被污染 PSModulePath 的 Windows PowerShell 5.1）
     param([string]$SourceDir, [string]$ZipPath)
@@ -434,6 +452,8 @@ try {
             $fs.Dispose()
         }
         if ($b1 -ne 0x4D -or $b2 -ne 0x5A) { throw 'MdReader.exe 不是有效的 Windows PE 可执行文件（缺少 MZ 头）' }
+        $peSubsystem = Get-PeSubsystem -Path $exeOut
+        if ($peSubsystem -ne 2) { throw ("MdReader.exe 不是 Windows GUI 子系统（PE Subsystem={0}，期望 2），启动时会弹出控制台窗口" -f $peSubsystem) }
         if ((Get-Item -LiteralPath $exeOut).Length -lt 500KB) { throw 'MdReader.exe 体积异常（过小，可能未成功内嵌资源）' }
         # release 为 GUI 子系统，PS 5.1 直接捕获其输出为空；改用重定向文件读取
         $tmpOut = [System.IO.Path]::GetTempFileName()
@@ -446,7 +466,7 @@ try {
             Remove-Item -LiteralPath $tmpOut, $tmpErr -Force -ErrorAction SilentlyContinue
         }
         if ($verCode -ne 0 -or ($verText -notmatch '^MdReader ')) { throw ("MdReader.exe --version 自检失败（退出码 {0}）：{1}" -f $verCode, $verText) }
-        Write-Log ("  exe 校验：PE 头有效、SHA256 文件已生成，{0} 自检通过" -f $verText) 'Green'
+        Write-Log ("  exe 校验：PE 头有效（Subsystem={0} Windows GUI，启动无控制台窗口）、SHA256 文件已生成，{1} 自检通过" -f $peSubsystem, $verText) 'Green'
     }
 
     # 写构建日志（release 已重建，日志落地最新一次构建）

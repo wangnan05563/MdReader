@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use winreg::enums::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, REG_NONE};
 use winreg::{RegKey, RegValue};
@@ -314,6 +315,32 @@ fn shell_execute(target: &str) -> Result<(), String> {
     }
 }
 
+/// 为外部控制台命令附加静默创建标志（Windows 下为 `CREATE_NO_WINDOW`）。
+///
+/// 使用 `CREATE_NO_WINDOW` 时子进程不会创建可见控制台窗口，也不会闪现黑窗，
+/// 但 stdin/stdout/stderr 仍可通过管道重定向正常读写，退出码保持不变。
+#[allow(dead_code)]
+pub fn apply_silent_window(command: &mut Command) -> &mut Command {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    command
+}
+
+/// 创建静默运行的辅助命令（后台执行，不弹出 cmd/控制台窗口）。
+///
+/// 当前桌面宿主正常启动链路不调用外部命令行；保留统一入口，后续任何后台
+/// 辅助命令（如内置工具检查、脚本调用）都应通过本函数构造，避免直接
+/// `Command::new` 在 Windows 上弹出控制台窗口。
+#[allow(dead_code)]
+pub fn silent_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    apply_silent_window(&mut command);
+    command
+}
+
 /// 注册关联并打开 Windows「默认应用」设置页，引导用户将 MdReader 设为默认。
 pub fn open_default_apps_settings(exe_path: &Path) -> Result<(), String> {
     register_associations(exe_path)?;
@@ -421,5 +448,42 @@ mod tests {
         let json = status.to_json();
         assert!(json.starts_with("{\"isDefault\":true,\"md\":{"));
         assert!(json.contains("\"appName\":\"未设置\""));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn silent_command_hides_console_but_keeps_pipes_and_exit_code() {
+        use std::process::Stdio;
+
+        let out = silent_command("cmd")
+            .args(["/C", "echo", "MdReaderHiddenOK"])
+            .stdin(Stdio::null())
+            .output()
+            .expect("静默命令应可启动");
+        assert!(out.status.success(), "stdout 捕获命令退出码异常：{:?}", out.status.code());
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("MdReaderHiddenOK"),
+            "stdout 未被正确捕获：{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+
+        let err = silent_command("cmd")
+            .args(["/C", "echo", "MdReaderHiddenErr", "1>&2"])
+            .stdin(Stdio::null())
+            .output()
+            .expect("静默命令应可启动");
+        assert!(err.status.success(), "stderr 捕获命令退出码异常：{:?}", err.status.code());
+        assert!(
+            String::from_utf8_lossy(&err.stderr).contains("MdReaderHiddenErr"),
+            "stderr 未被正确捕获：{}",
+            String::from_utf8_lossy(&err.stderr)
+        );
+
+        let code = silent_command("cmd")
+            .args(["/C", "exit", "7"])
+            .stdin(Stdio::null())
+            .status()
+            .expect("静默命令应可启动");
+        assert_eq!(code.code(), Some(7), "退出码未原样透传：{code:?}");
     }
 }

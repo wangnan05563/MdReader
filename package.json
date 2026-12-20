@@ -1,6 +1,6 @@
 {
   "name": "mdreader",
-  "version": "20261220-006",
+  "version": "20261220-007",
   "private": true,
   "description": "MdReader - 快速、优雅、本地优先的 Markdown 阅读器（单文件 Windows exe + 纯静态零依赖）",
   "license": "MIT",

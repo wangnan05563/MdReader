@@ -5,8 +5,12 @@
 //! - 支持双击启动、命令行/文件关联/拖到图标打开 `.md` / `.markdown`；
 //! - 首次带文件启动且非默认程序时，前端展示非阻塞引导，点击「设为默认」注册关联并打开系统设置；
 //! - 运行中把文件拖入窗口同样可直接打开。
+//!
+//! 无论 debug 还是 release 构建都使用 Windows GUI 子系统：双击、文件关联或
+//! 拖拽启动都不会弹出控制台黑窗；CLI 诊断（--help/--version/--print-default-status）
+//! 仍通过管道重定向或 AttachConsole(ATTACH_PARENT_PROCESS) 正常输出。
 
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod assets;
 mod files;

@@ -7,8 +7,9 @@
  *      默认程序引导显示条件、关闭后不重复、设为默认成功/失败、关于弹窗状态、
  *      拖入文件/错误提示、拖拽遮罩、退出 IPC 等。
  *   B. 真实单文件 exe（WebView2 + CDP 远程调试）：
- *      --version / --print-default-status、带 .md 启动渲染与引导、点击暂不设置后
- *      重启不再提示、无参数启动不提示、非法路径/非 Markdown 参数被拒绝、exit-app 退出。
+ *      --version / --print-default-status、PE 为 Windows GUI 子系统且启动无 cmd/conhost 子进程、
+ *      带 .md 启动渲染与引导、点击暂不设置后重启不再提示、无参数启动不提示、
+ *      非法路径/非 Markdown 参数被拒绝、exit-app 退出。
  *
  * 用法：
  *   node tests/verify-desktop.js
@@ -550,6 +551,15 @@ function findExe() {
   return candidates.find((p) => fs.existsSync(p)) || null;
 }
 
+function readPeSubsystem(exePath) {
+  const buf = fs.readFileSync(exePath);
+  if (buf.length < 0x100 || buf[0] !== 0x4D || buf[1] !== 0x5A) throw new Error('不是有效的 Windows PE 文件（缺少 MZ 头）');
+  const pe = buf.readInt32LE(0x3C);
+  if (pe <= 0 || pe + 0x60 > buf.length) throw new Error('PE 头偏移异常：' + pe);
+  // PE 签名 4 字节 + COFF 文件头 20 字节 + OptionalHeader.Subsystem 偏移 0x44
+  return buf.readUInt16LE(pe + 24 + 0x44);
+}
+
 async function pickFreePort() {
   for (let i = 0; i < 30; i++) {
     const port = 9400 + Math.floor(Math.random() * 500);
@@ -683,6 +693,28 @@ async function runE2ETests() {
       assert(typeof obj.exePath === 'string' && path.resolve(obj.exePath).toLowerCase() === exe.toLowerCase(), 'exePath 不匹配：' + obj.exePath + ' vs ' + exe);
       assert(typeof obj.defaultStatus.isDefault === 'boolean', 'defaultStatus.isDefault 应为布尔值');
       return exeLabel + '；' + (v.stdout || '').trim() + '；当前 .md 默认=' + (obj.defaultStatus.md.appName || '未设置') + '（isDefault=' + obj.defaultStatus.isDefault + '）';
+    });
+
+    await test('真实 exe 为 Windows GUI 子系统（PE Subsystem=2），启动后无 cmd/conhost 控制台子进程', async () => {
+      const subsystem = readPeSubsystem(exe);
+      assert(subsystem === 2, 'PE Subsystem 应为 2（Windows GUI），实际 ' + subsystem + '（控制台子系统启动会弹出黑窗）');
+      const cmdProfile = path.join(tmpRoot, 'profile-cmd');
+      fs.mkdirSync(cmdProfile, { recursive: true });
+      cleanups.push(cmdProfile);
+      const app = await launchExe(exe, [], cmdProfile);
+      try {
+        const ps = 'Get-CimInstance Win32_Process -Filter "ParentProcessId=' + app.child.pid + '" | ForEach-Object { $_.Name }';
+        const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 15000 });
+        assert(r.status === 0, '列举子进程失败：' + (r.stderr || '').slice(0, 160));
+        const names = (r.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        const consoleChildren = names.filter((n) => /^(cmd|conhost|powershell|pwsh|WindowsTerminal|OpenConsole)\.exe$/i.test(n));
+        assert(consoleChildren.length === 0, '启动后出现控制台子进程：' + consoleChildren.join(','));
+        const quit = await app.exitViaIpc();
+        assert(quit.via === 'ipc' && quit.code === 0, 'IPC 退出异常：' + JSON.stringify(quit));
+        return 'PE Subsystem=' + subsystem + '；子进程=' + (names.join(',') || '无') + '；exit=' + quit.code;
+      } finally {
+        await app.close();
+      }
     });
 
     const statusRes = spawnSync(exe, ['--print-default-status'], { encoding: 'utf8', timeout: 15000 });

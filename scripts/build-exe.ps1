@@ -51,6 +51,24 @@ function Get-Sha256Hex {
     return ([System.BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant()
 }
 
+function Get-PeSubsystem {
+    # 读取 PE OptionalHeader.Subsystem：2 = Windows GUI（无控制台窗口），3 = Windows CUI（控制台）
+    param([string]$Path)
+    $fs = [System.IO.File]::OpenRead($Path)
+    $br = New-Object System.IO.BinaryReader($fs)
+    try {
+        $fs.Position = 0x3C
+        $peOffset = $br.ReadInt32()
+        if ($peOffset -lt 0 -or ($peOffset + 0x60) -gt $fs.Length) { throw ("PE 头偏移异常：{0}" -f $peOffset) }
+        # 跳过 PE 签名（4 字节）与 COFF 文件头（20 字节），定位 OptionalHeader.Subsystem（可选头偏移 0x44）
+        $fs.Position = $peOffset + 24 + 0x44
+        return [int]$br.ReadUInt16()
+    } finally {
+        $br.Dispose()
+        $fs.Dispose()
+    }
+}
+
 try {
     Write-Host '============================================================' -ForegroundColor DarkGray
     Write-Host '  MdReader 单文件桌面版构建' -ForegroundColor White
@@ -106,11 +124,14 @@ try {
     if (-not (Test-Path -LiteralPath $OutputDir)) { [void](New-Item -ItemType Directory -Path $OutputDir -Force) }
     $outExe = Join-Path $OutputDir 'MdReader.exe'
     Copy-Item -LiteralPath $built -Destination $outExe -Force
+    $subsystem = Get-PeSubsystem -Path $outExe
+    if ($subsystem -ne 2) { throw ("MdReader.exe 不是 Windows GUI 子系统（PE Subsystem={0}，期望 2），启动时会弹出控制台窗口" -f $subsystem) }
     $item = Get-Item -LiteralPath $outExe
     $sha = Get-Sha256Hex -Path $outExe
     [System.IO.File]::WriteAllText(($outExe + '.sha256'), ("{0}  MdReader.exe`n" -f $sha), (New-Object System.Text.UTF8Encoding($false)))
     Write-Host ("  单文件 exe：{0}（{1:N0} 字节，{2:N2} MB）" -f $outExe, $item.Length, ($item.Length / 1MB)) -ForegroundColor Green
     Write-Host ("  SHA256：{0}" -f $sha)
+    Write-Host ("  PE Subsystem：{0}（Windows GUI，启动不弹出控制台窗口）" -f $subsystem) -ForegroundColor DarkGray
 
     Write-Step 5 $totalSteps '产物冒烟自检（--version / --print-default-status）'
     # release 为 GUI 子系统，PS 5.1 直接捕获其输出为空；改用重定向文件读取
