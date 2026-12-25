@@ -941,6 +941,40 @@ async function test(name, fn) {
       eq(r.referrer, 'no-referrer', '图片 referrerpolicy');
     });
 
+    await test('D10b FR-2.9 链接包裹图片（徽章）、占位符隔离与本地图片端点改写', async () => {
+      const r = await b.run(() => {
+        const wrap = (s, opts) => { const d = document.createElement('div'); d.innerHTML = MdReader.render(s, opts).html; return d; };
+        const badge = wrap('[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Build](https://example.com/b.svg "状态")](https://example.com)');
+        const anchors = Array.from(badge.querySelectorAll('a'));
+        const imgs = Array.from(badge.querySelectorAll('img'));
+        const mixed = wrap('[**加粗** ![图](https://example.com/x.png) 尾巴](https://example.com)');
+        const mixedLink = mixed.querySelector('a');
+        const nestedEm = wrap('**粗体** 与 *斜体* 和 ![图](https://example.com/y.png)');
+        const local = wrap('![本地](img/a%20b.png) ![带参数](assets/图.png?v=1#p) ![远程](https://example.com/z.png) ![数据](data:image/png;base64,AA==)', { imageBase: 'D:\\Repo\\docs' });
+        const localImgs = Array.from(local.querySelectorAll('img')).map((i) => i.getAttribute('src'));
+        return {
+          anchors: anchors.length, imgs: imgs.length,
+          badgeHref: anchors[0] ? anchors[0].getAttribute('href') : '',
+          badgeSrc: imgs[0] ? imgs[0].getAttribute('src') : '',
+          badgeTitle: imgs[1] ? imgs[1].getAttribute('title') : '',
+          mixed: { strong: mixedLink && mixedLink.querySelectorAll('strong').length, img: mixedLink && mixedLink.querySelectorAll('img').length, text: mixedLink ? mixedLink.textContent : '' },
+          nestedEm: { strong: nestedEm.querySelectorAll('strong').length, em: nestedEm.querySelectorAll('em').length, img: nestedEm.querySelectorAll('img').length },
+          localImgs
+        };
+      });
+      eq(r.anchors, 2, '徽章链接数');
+      eq(r.imgs, 2, '徽章图片数');
+      eq(r.badgeHref, 'LICENSE', '徽章外链');
+      eq(r.badgeSrc, 'https://img.shields.io/badge/license-MIT-blue.svg', '徽章图片地址');
+      eq(r.badgeTitle, '状态', '徽章 title');
+      assert(r.mixed.strong === 1 && r.mixed.img === 1 && /尾巴/.test(r.mixed.text), '链接内混合内容渲染异常：' + JSON.stringify(r.mixed));
+      assert(r.nestedEm.strong === 1 && r.nestedEm.em === 1 && r.nestedEm.img === 1, '强调与图片占位符串位：' + JSON.stringify(r.nestedEm));
+      eq(r.localImgs[0], '/__local-image?base=D%3A%5CRepo%5Cdocs&rel=img%2Fa%20b.png', '本地相对路径改写');
+      eq(r.localImgs[1], '/__local-image?base=D%3A%5CRepo%5Cdocs&rel=assets%2F%E5%9B%BE.png', '本地中文路径改写（剥离 ?/#）');
+      eq(r.localImgs[2], 'https://example.com/z.png', '远程图片不改写');
+      eq(r.localImgs[3], 'data:image/png;base64,AA==', 'data:image 不改写');
+    });
+
     await test('D11 FR-2.10 脚注：上标引用与文末返回链接', async () => {
       const r = await b.run(() => {
         const d = document.createElement('div');

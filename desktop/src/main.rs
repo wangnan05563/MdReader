@@ -26,6 +26,8 @@ use tao::window::{Window, WindowBuilder};
 use wry::{DragDropEvent, PageLoadEvent, WebContext, WebViewBuilder};
 #[cfg(target_os = "windows")]
 use wry::WebViewBuilderExtWindows;
+#[cfg(target_os = "windows")]
+use tao::platform::windows::WindowExtWindows;
 
 use files::{
     build_init_script, host_files_payload, parse_cli_args, read_markdown_file, json_string,
@@ -194,10 +196,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     center_window(&window);
 
     #[cfg(target_os = "windows")]
-    {
-        use tao::platform::windows::WindowExtWindows;
-        system::apply_window_icon(window.hwnd());
-    }
+    system::apply_window_icon(window.hwnd());
 
     let proxy_ipc = proxy.clone();
     let proxy_title = proxy.clone();
@@ -358,6 +357,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             status.to_json()
                         ),
                     );
+                }
+                "open-files" => {
+                    // 原生打开对话框：拿到本地路径后才能解析文档内的相对图片
+                    #[cfg(target_os = "windows")]
+                    {
+                        let paths = system::pick_open_files(window.hwnd());
+                        if !paths.is_empty() {
+                            let payload = read_paths_to_payload(&paths);
+                            eval_safely(
+                                &webview,
+                                &format!(
+                                    "window.MdReaderDesktop && window.MdReaderDesktop.receiveHostFiles({payload});"
+                                ),
+                            );
+                        }
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        let _ = &window;
+                    }
                 }
                 "exit-app" => {
                     *control_flow = ControlFlow::Exit;

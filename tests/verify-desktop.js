@@ -661,9 +661,15 @@ async function runE2ETests() {
     return;
   }
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mdreader-desktop-e2e-'));
+  const docDir = path.join(tmpRoot, 'doc');
+  const imgDir = path.join(docDir, 'assets');
+  fs.mkdirSync(imgDir, { recursive: true });
+  // 1x1 透明 PNG，用于校验本地相对路径图片加载
+  fs.writeFileSync(path.join(imgDir, 'pic.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
+  fs.writeFileSync(path.join(tmpRoot, 'outside.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
   const sampleName = '桌面实测样例.md';
   const marker = 'MdReader 桌面宿主实测标记 2026';
-  const samplePath = path.join(tmpRoot, sampleName);
+  const samplePath = path.join(docDir, sampleName);
   fs.writeFileSync(samplePath, '# ' + marker + '\n\n' + [
     '这是一份用于验证单文件 exe 的真实 Markdown 文档。',
     '',
@@ -672,6 +678,10 @@ async function runE2ETests() {
     '- 命令行 / 拖拽传入文件后自动加载并渲染',
     '- 首次以文件方式打开且 MdReader 非默认程序时展示非阻塞引导',
     '- 点击“暂不设置”后再次启动不再重复提示',
+    '',
+    '## 本地图片',
+    '',
+    '![本地图片](assets/pic.png)',
     '',
     '> 所有内容仅在本机处理。'
   ].join('\n') + '\n', 'utf8');
@@ -777,6 +787,27 @@ async function runE2ETests() {
         assert(s.errs.length === 0, '页面出现 JS 错误：' + s.errs.join(' | '));
         const shot = await app1.screenshot('08-desktop-default-guide.png');
         return 'title=' + s.title + '；引导可见=' + (!s.promptHidden) + (shot ? '；截图=' + path.basename(shot) : '');
+      });
+
+      await test('真实 exe 本地文档：相对路径图片经 /__local-image 加载成功，越界路径被拒绝', async () => {
+        const deadline = Date.now() + 8000;
+        let info = null;
+        while (Date.now() < deadline) {
+          info = await app1.evaluate(`(() => {
+            const img = document.querySelector('#preview img[alt="本地图片"]');
+            return img ? { src: img.getAttribute('src'), cur: img.currentSrc, complete: img.complete, nw: img.naturalWidth, nh: img.naturalHeight } : null;
+          })()`);
+          if (info && info.complete && info.nw > 0) break;
+          await sleep(150);
+        }
+        assert(info && info.src.indexOf('/__local-image?base=') === 0, '本地图片 src 未改写：' + JSON.stringify(info));
+        assert(info.complete && info.nw === 1 && info.nh === 1, '本地图片未加载成功：' + JSON.stringify(info));
+        const statuses = await app1.evaluate(`Promise.all([
+          fetch('/__local-image?base=' + encodeURIComponent(${JSON.stringify(docDir)}) + '&rel=' + encodeURIComponent('../outside.png')).then((r) => r.status),
+          fetch('/__local-image?base=' + encodeURIComponent(${JSON.stringify(docDir)}) + '&rel=' + encodeURIComponent(${JSON.stringify(sampleName)})).then((r) => r.status)
+        ])`);
+        assert(statuses[0] === 404 && statuses[1] === 404, '越界或非图片路径应返回 404：' + JSON.stringify(statuses));
+        return JSON.stringify({ src: info.src, natural: info.nw + 'x' + info.nh, statuses });
       });
 
       await test('真实 exe 引导交互：手动设置方法展开/收起；暂不设置写入已读；关于弹窗显示默认程序状态', async () => {

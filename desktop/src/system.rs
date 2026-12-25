@@ -388,6 +388,82 @@ pub fn apply_window_icon(hwnd: isize) {
     }
 }
 
+/// 弹出系统「打开文件」对话框（支持多选），返回选中的本地路径。
+///
+/// 仅用于桌面宿主：通过原生对话框拿到文件的绝对路径，前端据此把文档内的
+/// 相对图片路径解析到 `/__local-image` 端点。
+#[cfg(target_os = "windows")]
+pub fn pick_open_files(hwnd: isize) -> Vec<String> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY,
+        OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
+
+    const BUF_LEN: usize = 32 * 1024;
+    let mut buf: Vec<u16> = vec![0; BUF_LEN];
+    let filter: Vec<u16> = "Markdown 文档 (*.md;*.markdown)\0*.md;*.markdown\0所有文件 (*.*)\0*.*\0\0"
+        .encode_utf16()
+        .collect();
+    let title: Vec<u16> = "打开 Markdown 文件\0".encode_utf16().collect();
+    unsafe {
+        let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+        ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        ofn.hwndOwner = hwnd as *mut core::ffi::c_void;
+        ofn.lpstrFilter = filter.as_ptr();
+        ofn.nFilterIndex = 1;
+        ofn.lpstrFile = buf.as_mut_ptr();
+        ofn.nMaxFile = BUF_LEN as u32;
+        ofn.lpstrTitle = title.as_ptr();
+        ofn.Flags = OFN_EXPLORER
+            | OFN_FILEMUSTEXIST
+            | OFN_PATHMUSTEXIST
+            | OFN_HIDEREADONLY
+            | OFN_NOCHANGEDIR
+            | OFN_ALLOWMULTISELECT;
+        if GetOpenFileNameW(&mut ofn) == 0 {
+            return Vec::new();
+        }
+    }
+    parse_open_filename_buffer(&buf)
+}
+
+/// 解析 `GetOpenFileNameW` 返回的 UTF-16 缓冲区：
+/// 单选时为「完整路径\0\0」；多选时为「目录\0文件名1\0文件名2\0\0」。
+#[cfg(target_os = "windows")]
+fn parse_open_filename_buffer(buf: &[u16]) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut start = 0usize;
+    for (i, &ch) in buf.iter().enumerate() {
+        if ch != 0 {
+            continue;
+        }
+        if i == start {
+            break;
+        }
+        parts.push(String::from_utf16_lossy(&buf[start..i]));
+        start = i + 1;
+        if start >= buf.len() {
+            break;
+        }
+    }
+    if parts.len() <= 1 {
+        return parts;
+    }
+    let dir = parts.remove(0);
+    parts
+        .into_iter()
+        .map(|name| {
+            if name.contains('\\') || name.contains('/') || name.contains(':') {
+                name
+            } else if dir.ends_with('\\') || dir.ends_with('/') {
+                format!("{dir}{name}")
+            } else {
+                format!("{dir}\\{name}")
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -485,5 +561,30 @@ mod tests {
             .status()
             .expect("静默命令应可启动");
         assert_eq!(code.code(), Some(7), "退出码未原样透传：{code:?}");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn parses_open_dialog_single_and_multi_selection_buffers() {
+        let utf16 = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let single = utf16("D:\\Code\\AirMirror\\README.md\0\0");
+        assert_eq!(
+            parse_open_filename_buffer(&single),
+            vec!["D:\\Code\\AirMirror\\README.md".to_string()]
+        );
+        let multi = utf16("D:\\Code\\docs\0a.md\0b.markdown\0\0");
+        assert_eq!(
+            parse_open_filename_buffer(&multi),
+            vec![
+                "D:\\Code\\docs\\a.md".to_string(),
+                "D:\\Code\\docs\\b.markdown".to_string()
+            ]
+        );
+        let root = utf16("D:\\\0a.md\0\0");
+        assert_eq!(
+            parse_open_filename_buffer(&root),
+            vec!["D:\\a.md".to_string()]
+        );
+        assert!(parse_open_filename_buffer(&[0u16; 4]).is_empty());
     }
 }

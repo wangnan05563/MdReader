@@ -142,6 +142,26 @@
     return url;
   }
 
+  /** 桌面端本地图片端点（与 desktop/src/assets.rs 的 LOCAL_IMAGE_PATH 保持一致） */
+  const LOCAL_IMAGE_ENDPOINT = '/__local-image';
+
+  /**
+   * 解析图片地址：桌面端打开本地文档时，把相对路径改写到宿主的 `/__local-image` 端点，
+   * 由宿主以文档所在目录为基准安全读取图片；远程图片、data:image 与示例文档保持原样。
+   */
+  function resolveImageSrc(raw, ctx) {
+    const src = String(raw == null ? '' : raw);
+    if (!ctx || !ctx.imageBase) return src;
+    if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src)) return src;
+    if (src.charAt(0) === '/' || src.charAt(0) === '#') return src;
+    let rel = src;
+    try { rel = decodeURIComponent(src); } catch (e) { rel = src; }
+    rel = rel.replace(/[?#].*$/, '');
+    if (!rel || rel.indexOf('\u0000') !== -1) return src;
+    return LOCAL_IMAGE_ENDPOINT + '?base=' + encodeURIComponent(ctx.imageBase)
+      + '&rel=' + encodeURIComponent(rel);
+  }
+
   /* ======================================================================
    * 2. 语法高亮（轻量 Tokenizer，按语言关键词表驱动）
    * ==================================================================== */
@@ -397,17 +417,22 @@
   }
 
   /** 行内解析：占位符机制保护已生成的 HTML 不被后续规则破坏 */
+  let inlineCallSeq = 0;
   function renderInline(src, ctx) {
     const store = [];
+    // 占位符带本次调用序号：递归解析链接文字时不会误删/误替换外层的图片等占位符
+    const seq = ++inlineCallSeq;
+    const tokenHead = '\u0000' + seq + ':';
     const put = (html) => {
       const idx = store.push(html) - 1;
-      return '\u0000' + idx + '\u0000';
+      return tokenHead + idx + '\u0000';
     };
+    const ownTokenRe = () => new RegExp('\\u0000' + seq + ':(\\d+)\\u0000', 'g');
     // 还原被反斜杠转义保护起来的字符（按原始字面量用于 URL 判定，避免占位符泄漏进链接）
     const unescapeEntities = (s) => s.replace(/&(amp|lt|gt|quot|#39);/g, (m, n) => (
       { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[n]
     ));
-    const restoreUrl = (s) => String(s).replace(/\u0000(\d+)\u0000/g, (m, i) => {
+    const restoreUrl = (s) => String(s).replace(ownTokenRe(), (m, i) => {
       const v = store[Number(i)];
       return v == null ? '' : unescapeEntities(v);
     });
@@ -431,7 +456,7 @@
       const safe = sanitizeUrl(restoreUrl(url), true);
       if (!safe) return put(escapeHtml(alt));
       const t = title ? ' title="' + escapeAttr(title) + '"' : '';
-      return put('<img src="' + escapeAttr(safe) + '" alt="' + escapeAttr(alt) + '"' + t + ' loading="lazy" decoding="async" referrerpolicy="no-referrer">');
+      return put('<img src="' + escapeAttr(resolveImageSrc(safe, ctx)) + '" alt="' + escapeAttr(alt) + '"' + t + ' loading="lazy" decoding="async" referrerpolicy="no-referrer">');
     });
 
     // 4) 链接（内部文字递归解析）
@@ -500,13 +525,16 @@
     };
     text = em(text);
 
-    // 11) 还原占位符（多轮，支持嵌套）
+    // 11) 还原占位符（多轮，支持嵌套；仅还原本次调用的占位符，外层占位符留给外层还原）
     let guard = 0;
-    while (text.indexOf('\u0000') !== -1 && guard < 30) {
+    let changed = true;
+    while (changed && guard < 30) {
       guard++;
-      const next = text.replace(/\u0000(\d+)\u0000/g, (m, i) => (store[Number(i)] != null ? store[Number(i)] : ''));
-      if (next === text) break;
-      text = next;
+      changed = false;
+      text = text.replace(ownTokenRe(), (m, i) => {
+        changed = true;
+        return store[Number(i)] != null ? store[Number(i)] : '';
+      });
     }
     return text;
   }
@@ -774,7 +802,8 @@
     return out.join('\n');
   }
 
-  function renderMarkdown(src) {
+  function renderMarkdown(src, options) {
+    const imageBase = options && typeof options.imageBase === 'string' ? options.imageBase : '';
     const text = String(src == null ? '' : src).replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
     const rawLines = text.split('\n');
 
@@ -818,7 +847,8 @@
       fnDefs: fnDefs,
       fnOrder: [],
       fnIndex: new Map(),
-      fnRefCount: new Map()
+      fnRefCount: new Map(),
+      imageBase: imageBase
     };
     let html = parseBlocks(lines, ctx);
 
@@ -1160,12 +1190,23 @@
     });
   }
 
+  /** 桌面端本地文档所在目录（用于解析相对图片路径）；网页版 / 示例文档返回空串 */
+  function desktopImageBase(doc) {
+    if (!doc || !isDesktopHost() || !doc.desktopPath) return '';
+    const p = String(doc.desktopPath);
+    const idx = Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/'));
+    if (idx < 0) return '';
+    if (idx === 0) return p.slice(0, 1);
+    if (idx === 2 && p.charAt(1) === ':') return p.slice(0, 3);
+    return p.slice(0, idx);
+  }
+
   function renderPreview(opts) {
     opts = opts || {};
     const doc = currentDoc();
     if (!doc) return;
     const t0 = performance.now();
-    const result = MdReader.render(doc.content);
+    const result = MdReader.render(doc.content, { imageBase: desktopImageBase(doc) });
     state.headings = result.headings;
     state.codeBlocks = result.codeBlocks;
     els.preview.innerHTML = result.html;
@@ -2577,6 +2618,12 @@
     return false;
   }
 
+  /** 打开本地文件：桌面端走宿主原生对话框（能拿到绝对路径，供相对图片解析）；网页版用文件选择框 */
+  function requestOpenLocalFile() {
+    if (isDesktopHost() && sendHostCommand('open-files')) return;
+    if (els.fileInput) els.fileInput.click();
+  }
+
   function desktopStatusIsDefault(status) {
     return !!(status && status.isDefault === true);
   }
@@ -2926,8 +2973,8 @@
     // 顶栏
     els.btnToggleSidebar.addEventListener('click', toggleSidebar);
     els.brandHome.addEventListener('click', () => activateDoc('welcome'));
-    els.btnOpen.addEventListener('click', () => els.fileInput.click());
-    els.btnSideOpen.addEventListener('click', () => els.fileInput.click());
+    els.btnOpen.addEventListener('click', requestOpenLocalFile);
+    els.btnSideOpen.addEventListener('click', requestOpenLocalFile);
     els.btnSearch.addEventListener('click', openSearch);
     els.btnFocus.addEventListener('click', () => toggleFocus());
     els.btnTheme.addEventListener('click', toggleTheme);
