@@ -2,17 +2,20 @@
 //!
 //! 安全约束（T09207）：
 //! - 只接受本地磁盘上的普通文件，拒绝 UNC / 设备路径与 `..` 上级目录跳转；
-//! - 规范化后再次校验扩展名，仅允许 `.md` / `.markdown`；
+//! - 规范化后再次校验扩展名，仅允许 `.md` / `.markdown` / `.mdown` / `.mkd` / `.txt`；
 //! - 单文件不超过 5 MB（与前端 `MAX_FILE_BYTES` 一致）。
 
 use std::fmt::Write as _;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 use encoding_rs::{GB18030, UTF_16BE, UTF_16LE};
 
 pub const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
-pub const ALLOWED_EXTENSIONS: [&str; 2] = ["md", "markdown"];
+pub const MAX_OPEN_FILES: usize = 32;
+pub const ALLOWED_EXTENSIONS: [&str; 5] = ["md", "markdown", "mdown", "mkd", "txt"];
+pub const SUPPORTED_EXTENSIONS_HINT: &str = ".md / .markdown / .mdown / .mkd / .txt";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenFile {
@@ -20,6 +23,8 @@ pub struct OpenFile {
     pub path: String,
     pub content: String,
     pub size: u64,
+    /// 宿主为当前文档分配的本地图片读取令牌（前端只传令牌，不传绝对路径）
+    pub image_scope: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +42,9 @@ pub struct CliArgs {
 }
 
 /// 解析命令行：`--` 之后全部视为路径；诊断参数不影响正常打开流程。
+///
+/// 先完成全部参数扫描：只要出现 `--help` / `--version` / `--print-default-status`
+/// 就不再读取任何文件，避免诊断命令误触磁盘 IO 或产生无意义的文件错误。
 pub fn parse_cli_args<I, S>(args: I) -> CliArgs
 where
     I: IntoIterator<Item = S>,
@@ -48,6 +56,7 @@ where
         print_help: false,
         print_default_status: false,
     };
+    let mut pending: Vec<Result<String, OpenError>> = Vec::new();
     let mut only_paths = false;
     for raw in args {
         let arg = raw.as_ref();
@@ -71,21 +80,38 @@ where
                 }
                 _ => {}
             }
-            if arg.starts_with("--") {
-                out.files.push(Err(OpenError {
+            if arg.starts_with('-') && arg != "-" {
+                pending.push(Err(OpenError {
                     path: arg.to_string(),
                     reason: "未知参数".to_string(),
                 }));
                 continue;
             }
         }
-        out.files.push(match read_markdown_file(arg) {
-            Ok(file) => Ok(file),
-            Err(reason) => Err(OpenError {
-                path: arg.to_string(),
-                reason,
-            }),
-        });
+        pending.push(Ok(arg.to_string()));
+    }
+
+    if out.print_version || out.print_help || out.print_default_status {
+        return out;
+    }
+
+    for item in pending {
+        match item {
+            Err(err) => out.files.push(Err(err)),
+            Ok(path) => {
+                if out.files.iter().filter(|x| x.is_ok()).count() >= MAX_OPEN_FILES {
+                    out.files.push(Err(OpenError {
+                        path: path.clone(),
+                        reason: format!("一次最多打开 {MAX_OPEN_FILES} 个文件"),
+                    }));
+                    continue;
+                }
+                out.files.push(match read_markdown_file(&path) {
+                    Ok(file) => Ok(file),
+                    Err(reason) => Err(OpenError { path, reason }),
+                });
+            }
+        }
     }
     out
 }
@@ -100,7 +126,7 @@ pub(crate) fn strip_verbatim(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-fn extension_is_markdown(path: &Path) -> bool {
+fn extension_is_supported(path: &Path) -> bool {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -148,21 +174,30 @@ fn validate_raw_path(raw: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// 读取并校验一个来自命令行 / 拖拽的本地 Markdown 文件。
+/// 读取并校验一个来自命令行 / 拖拽的本地文本文件。
 pub fn read_markdown_file(raw: &str) -> Result<OpenFile, String> {
     let candidate = validate_raw_path(raw)?;
     let canonical = fs::canonicalize(&candidate).map_err(|_| "文件不存在或无法访问".to_string())?;
-    if !extension_is_markdown(&canonical) {
-        return Err("仅支持 .md / .markdown 文件".to_string());
+    if !extension_is_supported(&canonical) {
+        return Err(format!("仅支持 {SUPPORTED_EXTENSIONS_HINT} 文件"));
     }
-    let meta = fs::metadata(&canonical).map_err(|_| "无法读取文件信息".to_string())?;
+    // 打开后基于同一文件句柄校验并限量读取，避免 metadata 与 read 之间的 TOCTOU
+    let file = File::open(&canonical).map_err(|_| "文件不存在或无法访问".to_string())?;
+    let meta = file.metadata().map_err(|_| "无法读取文件信息".to_string())?;
     if !meta.is_file() {
-        return Err("仅支持打开单个 Markdown 文件".to_string());
+        return Err("仅支持打开单个文本文件".to_string());
     }
     if meta.len() > MAX_FILE_BYTES {
         return Err("文件超过 5 MB，暂不支持".to_string());
     }
-    let bytes = fs::read(&canonical).map_err(|_| "读取文件失败".to_string())?;
+    let mut bytes = Vec::with_capacity(meta.len().min(MAX_FILE_BYTES) as usize);
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "读取文件失败".to_string())?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err("文件超过 5 MB，暂不支持".to_string());
+    }
+    let size = bytes.len() as u64;
     let content = decode_text(&bytes);
     let display = strip_verbatim(&canonical);
     let name = display
@@ -174,7 +209,8 @@ pub fn read_markdown_file(raw: &str) -> Result<OpenFile, String> {
         name,
         path: display.to_string_lossy().to_string(),
         content,
-        size: meta.len(),
+        size,
+        image_scope: String::new(),
     })
 }
 
@@ -236,11 +272,12 @@ pub fn files_json(files: &[OpenFile]) -> String {
         }
         let _ = write!(
             out,
-            "{{\"name\":{},\"path\":{},\"content\":{},\"size\":{}}}",
+            "{{\"name\":{},\"path\":{},\"content\":{},\"size\":{},\"imageScope\":{}}}",
             json_string(&f.name),
             json_string(&f.path),
             json_string(&f.content),
-            f.size
+            f.size,
+            json_string(&f.image_scope)
         );
     }
     out.push(']');
@@ -340,11 +377,16 @@ mod tests {
         assert_eq!(opened.content, "# 标题\n\n正文");
         assert_eq!(opened.size, opened.content.len() as u64);
 
-        let txt = dir.join("secret.txt");
-        fs::write(&txt, "not markdown").unwrap();
-        assert!(read_markdown_file(txt.to_str().unwrap())
+        let txt = dir.join("notes.txt");
+        fs::write(&txt, "plain text").unwrap();
+        let opened_txt = read_markdown_file(txt.to_str().unwrap()).unwrap();
+        assert_eq!(opened_txt.content, "plain text");
+
+        let unsupported = dir.join("data.json");
+        fs::write(&unsupported, "{}").unwrap();
+        assert!(read_markdown_file(unsupported.to_str().unwrap())
             .unwrap_err()
-            .contains(".md / .markdown"));
+            .contains(".md / .markdown / .mdown / .mkd / .txt"));
 
         let missing = dir.join("missing.md");
         assert!(read_markdown_file(missing.to_str().unwrap())
@@ -386,9 +428,14 @@ mod tests {
         let parsed = parse_cli_args(["--version", "--print-default-status", "--", "a.md"]);
         assert!(parsed.print_version);
         assert!(parsed.print_default_status);
-        assert_eq!(parsed.files.len(), 1);
-        let parsed = parse_cli_args(["--unknown"]);
-        assert_eq!(parsed.files.len(), 1);
+        // 诊断参数优先：不读取文件，避免无意义磁盘 IO
+        assert!(parsed.files.is_empty());
+        let parsed = parse_cli_args(["--unknown", "-x"]);
+        assert_eq!(parsed.files.len(), 2);
         assert_eq!(parsed.files[0].as_ref().unwrap_err().reason, "未知参数");
+        assert_eq!(parsed.files[1].as_ref().unwrap_err().reason, "未知参数");
+        let parsed = parse_cli_args(["--", "-not-a-flag.md"]);
+        assert_eq!(parsed.files.len(), 1);
+        assert!(parsed.files[0].is_err());
     }
 }

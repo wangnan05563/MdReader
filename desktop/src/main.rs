@@ -2,7 +2,7 @@
 //!
 //! 采用系统 WebView2（经 wry/tao）承载内嵌的 docs/demo 三文件前端：
 //! - 资源全部 `include_bytes!` 进 exe，无需安装或解压；
-//! - 支持双击启动、命令行/文件关联/拖到图标打开 `.md` / `.markdown`；
+//! - 支持双击启动、命令行/文件关联/拖到图标打开 `.md` / `.markdown` 等支持类型；
 //! - 首次带文件启动且非默认程序时，前端展示非阻塞引导，点击「设为默认」注册关联并打开系统设置；
 //! - 运行中把文件拖入窗口同样可直接打开。
 //!
@@ -17,7 +17,8 @@ mod files;
 mod system;
 
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event::{Event, WindowEvent};
@@ -29,13 +30,14 @@ use wry::WebViewBuilderExtWindows;
 #[cfg(target_os = "windows")]
 use tao::platform::windows::WindowExtWindows;
 
+use assets::LocalImageState;
 use files::{
     build_init_script, host_files_payload, parse_cli_args, read_markdown_file, json_string,
-    OpenError, OpenFile,
+    OpenError, OpenFile, MAX_OPEN_FILES, SUPPORTED_EXTENSIONS_HINT,
 };
 use system::{current_exe_path, detect_default_status};
 
-const APP_VERSION: &str = "1.1.0";
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const APP_TITLE: &str = "MdReader · 快速 Markdown 阅读器";
 const DEFAULT_WIDTH: f64 = 1280.0;
 const DEFAULT_HEIGHT: f64 = 820.0;
@@ -75,7 +77,7 @@ fn print_help() {
            --print-default-status     输出 .md / .markdown 默认程序检测结果（JSON）\n\
            --                         其后的参数全部视为文件路径\n\
          \n\
-         支持：把 .md / .markdown 文件拖到 MdReader.exe 图标上，或拖入已打开的窗口。"
+         支持：把 {SUPPORTED_EXTENSIONS_HINT} 文件拖到 MdReader.exe 图标上，或拖入已打开的窗口。"
     );
     cli_print(&help);
 }
@@ -94,12 +96,32 @@ fn resolve_data_dir() -> PathBuf {
 }
 
 fn is_internal_url(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    lower.starts_with("mdreader://localhost")
-        || lower.starts_with("https://mdreader.localhost")
-        || lower.starts_with("http://mdreader.localhost")
-        || lower == "about:blank"
-        || lower.starts_with("data:")
+    let trimmed = url.trim();
+    if trimmed.eq_ignore_ascii_case("about:blank") {
+        return true;
+    }
+    let Ok(uri) = trimmed.parse::<wry::http::Uri>() else {
+        return false;
+    };
+    let Some(scheme) = uri.scheme_str() else {
+        return false;
+    };
+    let Some(host) = uri.host() else {
+        return false;
+    };
+    // 只允许精确 origin：禁止 `http://mdreader.localhost.evil.com` 这类前缀绕过
+    if uri.port_u16().is_some() {
+        return false;
+    }
+    let exact_origin = (scheme.eq_ignore_ascii_case("mdreader")
+        && host.eq_ignore_ascii_case("localhost"))
+        || ((scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+            && host.eq_ignore_ascii_case("mdreader.localhost"));
+    if !exact_origin {
+        return false;
+    }
+    // /__local-image 仅允许作为 <img> 子资源加载，禁止主框架直接导航（例如点击 SVG）
+    !matches!(uri.path(), assets::LOCAL_IMAGE_PATH)
 }
 
 fn center_window(window: &Window) {
@@ -117,12 +139,22 @@ fn center_window(window: &Window) {
     }
 }
 
-fn read_paths_to_payload(paths: &[String]) -> String {
+fn read_paths_to_payload(paths: &[String], state: &LocalImageState) -> String {
     let mut opened: Vec<OpenFile> = Vec::new();
     let mut errors: Vec<OpenError> = Vec::new();
-    for raw in paths.iter().take(32) {
+    for (idx, raw) in paths.iter().enumerate() {
+        if idx >= MAX_OPEN_FILES {
+            errors.push(OpenError {
+                path: raw.clone(),
+                reason: format!("一次最多打开 {MAX_OPEN_FILES} 个文件"),
+            });
+            continue;
+        }
         match read_markdown_file(raw) {
-            Ok(file) => opened.push(file),
+            Ok(mut file) => {
+                file.image_scope = state.register_document(Path::new(&file.path));
+                opened.push(file);
+            }
             Err(reason) => errors.push(OpenError {
                 path: raw.clone(),
                 reason,
@@ -159,13 +191,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    let image_state = Arc::new(LocalImageState::new());
     let mut open_files: Vec<OpenFile> = Vec::new();
     let mut open_errors: Vec<OpenError> = Vec::new();
     for item in cli.files {
         match item {
-            Ok(file) => open_files.push(file),
+            Ok(file) => {
+                if open_files.len() >= MAX_OPEN_FILES {
+                    open_errors.push(OpenError {
+                        path: file.path,
+                        reason: format!("一次最多打开 {MAX_OPEN_FILES} 个文件"),
+                    });
+                } else {
+                    open_files.push(file);
+                }
+            }
             Err(err) => open_errors.push(err),
         }
+    }
+    for file in &mut open_files {
+        file.image_scope = image_state.register_document(Path::new(&file.path));
     }
 
     let default_status = detect_default_status(&exe_path);
@@ -206,9 +251,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
 
+    let protocol_state = image_state.clone();
+
     let mut builder = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_custom_protocol("mdreader".into(), move |_id, request| {
-            assets::serve(request)
+            protocol_state.serve(request)
         })
         .with_url("mdreader://localhost/index.html")
         .with_initialization_script(init_script)
@@ -316,7 +363,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::UserEvent(UserEvent::DroppedPaths(paths)) => {
                 if !paths.is_empty() {
-                    let payload = read_paths_to_payload(&paths);
+                    let payload = read_paths_to_payload(&paths, &image_state);
                     // 拖入文件本身会触发默认程序引导的前端逻辑（launchedWithFile=true）
                     eval_safely(
                         &webview,
@@ -364,7 +411,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     {
                         let paths = system::pick_open_files(window.hwnd());
                         if !paths.is_empty() {
-                            let payload = read_paths_to_payload(&paths);
+                            let payload = read_paths_to_payload(&paths, &image_state);
                             eval_safely(
                                 &webview,
                                 &format!(
@@ -390,4 +437,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn internal_url_requires_exact_origin() {
+        assert!(is_internal_url("mdreader://localhost/index.html"));
+        assert!(is_internal_url("http://mdreader.localhost/index.html"));
+        assert!(is_internal_url("https://mdreader.localhost/app.js?x=1"));
+        assert!(is_internal_url("about:blank"));
+        // 前缀绕过域名必须拒绝
+        assert!(!is_internal_url("http://mdreader.localhost.evil.com/"));
+        assert!(!is_internal_url("https://mdreader.localhost.attacker.example/"));
+        assert!(!is_internal_url("mdreader://localhost.evil.com/index.html"));
+        assert!(!is_internal_url("http://mdreader.localhost:8080/index.html"));
+        // data: 不再作为内部导航放行
+        assert!(!is_internal_url("data:text/html,<script>alert(1)</script>"));
+        assert!(!is_internal_url("javascript:alert(1)"));
+        assert!(!is_internal_url("file:///C:/Windows/win.ini"));
+    }
+
+    #[test]
+    fn local_image_endpoint_is_not_allowed_for_top_level_navigation() {
+        assert!(!is_internal_url(
+            "http://mdreader.localhost/__local-image?scope=abc&rel=x.svg"
+        ));
+        assert!(!is_internal_url(
+            "mdreader://localhost/__local-image?scope=abc&rel=x.png"
+        ));
+    }
 }

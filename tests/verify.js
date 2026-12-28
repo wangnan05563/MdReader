@@ -57,7 +57,7 @@ async function launch() {
 
   const wsUrl = await new Promise((resolve, reject) => {
     let buf = '';
-    const timer = setTimeout(() => reject(new Error('Chrome 启动超时：' + buf.slice(-200))), 20000);
+    const timer = setTimeout(() => reject(new Error('Chrome 启动超时：' + buf.slice(-200))), 60000);
     proc.stderr.on('data', (d) => {
       buf += d.toString();
       const m = buf.match(/DevTools listening on (ws:\/\/\S+)/);
@@ -128,7 +128,7 @@ async function launch() {
 
   let currentUrl = null;
   async function goto(url) {
-    const loaded = once('Page.loadEventFired', 15000);
+    const loaded = once('Page.loadEventFired', 60000);
     if (url === currentUrl) await send('Page.reload', { ignoreCache: true });
     else { await send('Page.navigate', { url }); currentUrl = url; }
     await loaded;

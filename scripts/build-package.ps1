@@ -50,6 +50,9 @@ try { $OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
 $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $ScriptDir '..'))
 if (-not $ConfigFile) { $ConfigFile = Join-Path $ScriptDir 'build-config.json' }
+$CommonScript = Join-Path $ScriptDir 'common.ps1'
+if (-not (Test-Path -LiteralPath $CommonScript)) { throw ("找不到公共辅助脚本：{0}" -f $CommonScript) }
+. $CommonScript
 
 $script:LogLines = New-Object System.Collections.ArrayList
 
@@ -74,37 +77,6 @@ function Write-Utf8NoBom {
     param([string]$Path, [string]$Text)
     $enc = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($Path, $Text, $enc)
-}
-
-function Get-Sha256Hex {
-    param([string]$Path)
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    $fs = [System.IO.File]::OpenRead($Path)
-    try {
-        $hash = $sha.ComputeHash($fs)
-    } finally {
-        $fs.Dispose()
-        $sha.Dispose()
-    }
-    return ([System.BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant()
-}
-
-function Get-PeSubsystem {
-    # 读取 PE OptionalHeader.Subsystem：2 = Windows GUI（无控制台窗口），3 = Windows CUI（控制台）
-    param([string]$Path)
-    $fs = [System.IO.File]::OpenRead($Path)
-    $br = New-Object System.IO.BinaryReader($fs)
-    try {
-        $fs.Position = 0x3C
-        $peOffset = $br.ReadInt32()
-        if ($peOffset -lt 0 -or ($peOffset + 0x60) -gt $fs.Length) { throw ("PE 头偏移异常：{0}" -f $peOffset) }
-        # 跳过 PE 签名（4 字节）与 COFF 文件头（20 字节），定位 OptionalHeader.Subsystem（可选头偏移 0x44）
-        $fs.Position = $peOffset + 24 + 0x44
-        return [int]$br.ReadUInt16()
-    } finally {
-        $br.Dispose()
-        $fs.Dispose()
-    }
 }
 
 function New-ZipFromDirectory {
@@ -142,6 +114,10 @@ try {
     $exeOut = ''
     $exeSha = ''
     $exeSize = [int64]0
+    $script:VersionApplied = $false
+    $script:PkgOriginal = $null
+    $script:SeqOriginalExists = $false
+    $script:SeqOriginal = $null
 
     # ------------------------------------------------------------------ [1]
     Write-Step 1 $totalSteps '环境与目录检测'
@@ -156,7 +132,7 @@ try {
         Write-Log ("  源文件检查：通过（{0} 项）" -f (@($cfg.build.requiredFiles).Count)) 'Green'
         Write-Log ("  Node.js：{0}（{1}）" -f $nodeVer, $nodeExe)
     } else {
-        Write-Log '  Node.js：未检测到（将跳过自动化测试；建议安装 Node.js 18+）' 'Yellow'
+        Write-Log '  Node.js：未检测到（将跳过 Node 测试，cargo 测试仍会执行；建议安装 Node.js 18+）' 'Yellow'
     }
     if ($buildExe) {
         $cargoCmd = Resolve-Tool 'cargo'
@@ -169,11 +145,14 @@ try {
     Write-Log ("  配置文件：{0}" -f $ConfigFile)
 
     # ------------------------------------------------------------------ [2/7]
-    Write-Step 2 $totalSteps '生成当日递增构建号并写回 package.json'
+    Write-Step 2 $totalSteps '计算当日递增构建号（测试通过后写回 package.json）'
     $today = Get-Date -Format 'yyyyMMdd'
     $pkgRaw = [System.IO.File]::ReadAllText($pkgPath, [System.Text.Encoding]::UTF8)
     $pkgObj = $pkgRaw | ConvertFrom-Json
     $currentVer = [string]$pkgObj.version
+    $versionNeedsWrite = $false
+    $pendingPkgRaw = $null
+    $pendingSeqText = $null
 
     if ($SkipBump) {
         $version = $currentVer
@@ -219,7 +198,7 @@ try {
         # 写入前先用 JSON 解析验证，确保仍是合法 JSON
         $check = $newRaw | ConvertFrom-Json
         if ([string]$check.version -ne $version) { throw ("写回版本失败：期望 {0}，实际 {1}" -f $version, $check.version) }
-        Write-Utf8NoBom -Path $pkgPath -Text $newRaw
+        $pendingPkgRaw = $newRaw
 
         $state = [ordered]@{
             date      = $today
@@ -227,14 +206,14 @@ try {
             version   = $version
             updatedAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK')
         }
-        Write-Utf8NoBom -Path $seqPath -Text (($state | ConvertTo-Json -Depth 3) + "`n")
+        $pendingSeqText = (($state | ConvertTo-Json -Depth 3) + "`n")
+        $versionNeedsWrite = $true
 
-        Write-Log ("  生成构建号（patch）：{0}" -f $version) 'Green'
-        Write-Log ("  package.json 已更新并校验通过（version = {0}），当前内容：" -f $version)
+        Write-Log ("  计算构建号（待测试通过后写回）：{0}" -f $version) 'Green'
+        Write-Log ("  预期 package.json 内容（version = {0}）：" -f $version)
         Write-Log '  ----------------------------------------------------------'
         foreach ($line in ($newRaw -split "`r?`n")) { Write-Log ("  | " + $line) }
         Write-Log '  ----------------------------------------------------------'
-        Write-Log ("  序号状态文件已更新：{0}" -f $seqPath)
     }
 
     # ------------------------------------------------------------------ [3/7]
@@ -250,7 +229,6 @@ try {
             $resolved = Resolve-Tool $exe
             if (-not $resolved) {
                 Write-Log ("  [跳过] {0}：未找到可执行文件 {1}" -f $title, $exe) 'Yellow'
-                if ($exe -eq 'node') { break }
                 continue
             }
             $testsToRun += [pscustomobject]@{ Exe = $resolved; Args = $args; Title = $title }
@@ -290,7 +268,18 @@ try {
         } finally {
             Pop-Location
         }
-        if ($ran -eq 0) { Write-Log '  未运行任何自动化测试（缺少 Node.js？）' 'Yellow' }
+        if ($ran -eq 0) { Write-Log '  未运行任何自动化测试（缺少 Node.js / cargo？）' 'Yellow' }
+    }
+
+    # 测试全部通过后才写回构建版本（失败时 catch 会回滚）
+    if ($versionNeedsWrite) {
+        $script:PkgOriginal = $pkgRaw
+        $script:SeqOriginalExists = Test-Path -LiteralPath $seqPath
+        if ($script:SeqOriginalExists) { $script:SeqOriginal = [System.IO.File]::ReadAllText($seqPath, [System.Text.Encoding]::UTF8) }
+        $script:VersionApplied = $true
+        Write-Utf8NoBom -Path $pkgPath -Text $pendingPkgRaw
+        Write-Utf8NoBom -Path $seqPath -Text $pendingSeqText
+        Write-Log ("  package.json 已写回 version = {0}；序号状态文件已更新：{1}" -f $version, $seqPath) 'Green'
     }
 
     # ------------------------------------------------------------------ [4/7]
@@ -489,6 +478,19 @@ try {
     Write-Host ''
     Write-Host '[构建失败]' -ForegroundColor Red
     Write-Host ("  原因：{0}" -f $_.Exception.Message) -ForegroundColor Red
+    if ($script:VersionApplied) {
+        try {
+            if ($null -ne $script:PkgOriginal) { Write-Utf8NoBom -Path $pkgPath -Text $script:PkgOriginal }
+            if ($script:SeqOriginalExists) {
+                Write-Utf8NoBom -Path $seqPath -Text $script:SeqOriginal
+            } elseif (Test-Path -LiteralPath $seqPath) {
+                Remove-Item -LiteralPath $seqPath -Force
+            }
+            Write-Host '  已回滚 package.json 与构建序号状态文件（失败构建不保留脏版本号）' -ForegroundColor Yellow
+        } catch {
+            Write-Host ("  警告：回滚版本文件失败：{0}" -f $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
     Write-Host '  建议：' -ForegroundColor Yellow
     Write-Host '    1) 根据上面的原因修复问题（测试失败请先看 FAIL 行对应的用例）' -ForegroundColor Yellow
     Write-Host '    2) 确认没有程序占用 release 目录' -ForegroundColor Yellow

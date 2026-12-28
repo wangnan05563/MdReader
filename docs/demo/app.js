@@ -28,7 +28,7 @@
     .replace(/'/g, '&#39;');
   const escapeAttr = escapeHtml;
 
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = (document.querySelector('meta[name="mdreader-version"]') || {}).content || '1.1.0';
   const DEFAULT_UPDATE_REPO = 'wangnan05563/MdReader';
   const DEFAULT_UPDATE_API = 'https://api.github.com';
   const UPDATE_TIMEOUT = 9000;
@@ -147,18 +147,29 @@
 
   /**
    * 解析图片地址：桌面端打开本地文档时，把相对路径改写到宿主的 `/__local-image` 端点，
-   * 由宿主以文档所在目录为基准安全读取图片；远程图片、data:image 与示例文档保持原样。
+   * 请求只携带宿主签发的 imageScope 令牌与相对路径；远程图片、data:image 与示例文档保持原样。
    */
+  function normalizeImageUrl(raw, ctx) {
+    const s = String(raw == null ? '' : raw).trim();
+    if (!ctx || !ctx.imageScope) return s;
+    if (!s) return s;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
+    if (s.slice(0, 2) === '//' || s.slice(0, 2) === '\\\\') return s;
+    // 仅本地文档的相对图片路径支持 Windows 反斜杠分隔符，统一转为 `/` 后再做 URL 安全校验
+    return s.replace(/\\/g, '/');
+  }
+
   function resolveImageSrc(raw, ctx) {
     const src = String(raw == null ? '' : raw);
-    if (!ctx || !ctx.imageBase) return src;
+    if (!ctx || !ctx.imageScope) return src;
     if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src)) return src;
     if (src.charAt(0) === '/' || src.charAt(0) === '#') return src;
-    let rel = src;
-    try { rel = decodeURIComponent(src); } catch (e) { rel = src; }
-    rel = rel.replace(/[?#].*$/, '');
+    const cut = src.search(/[?#]/);
+    const rawRel = cut === -1 ? src : src.slice(0, cut);
+    let rel = rawRel;
+    try { rel = decodeURIComponent(rawRel); } catch (e) { rel = rawRel; }
     if (!rel || rel.indexOf('\u0000') !== -1) return src;
-    return LOCAL_IMAGE_ENDPOINT + '?base=' + encodeURIComponent(ctx.imageBase)
+    return LOCAL_IMAGE_ENDPOINT + '?scope=' + encodeURIComponent(ctx.imageScope)
       + '&rel=' + encodeURIComponent(rel);
   }
 
@@ -453,7 +464,7 @@
 
     // 3) 图片
     text = text.replace(/!\[([^\]]*)\]\(\s*((?:[^()\s]|\([^()\s]*\))*)(?:\s+["']([^"']*)["'])?\s*\)/g, (m, alt, url, title) => {
-      const safe = sanitizeUrl(restoreUrl(url), true);
+      const safe = sanitizeUrl(normalizeImageUrl(restoreUrl(url), ctx), true);
       if (!safe) return put(escapeHtml(alt));
       const t = title ? ' title="' + escapeAttr(title) + '"' : '';
       return put('<img src="' + escapeAttr(resolveImageSrc(safe, ctx)) + '" alt="' + escapeAttr(alt) + '"' + t + ' loading="lazy" decoding="async" referrerpolicy="no-referrer">');
@@ -803,7 +814,7 @@
   }
 
   function renderMarkdown(src, options) {
-    const imageBase = options && typeof options.imageBase === 'string' ? options.imageBase : '';
+    const imageScope = options && typeof options.imageScope === 'string' ? options.imageScope : '';
     const text = String(src == null ? '' : src).replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
     const rawLines = text.split('\n');
 
@@ -848,7 +859,7 @@
       fnOrder: [],
       fnIndex: new Map(),
       fnRefCount: new Map(),
-      imageBase: imageBase
+      imageScope: imageScope
     };
     let html = parseBlocks(lines, ctx);
 
@@ -1190,15 +1201,10 @@
     });
   }
 
-  /** 桌面端本地文档所在目录（用于解析相对图片路径）；网页版 / 示例文档返回空串 */
-  function desktopImageBase(doc) {
-    if (!doc || !isDesktopHost() || !doc.desktopPath) return '';
-    const p = String(doc.desktopPath);
-    const idx = Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/'));
-    if (idx < 0) return '';
-    if (idx === 0) return p.slice(0, 1);
-    if (idx === 2 && p.charAt(1) === ':') return p.slice(0, 3);
-    return p.slice(0, idx);
+  /** 桌面端本地文档的图片作用域令牌（由宿主签发）；网页版 / 示例文档返回空串 */
+  function desktopImageScope(doc) {
+    if (!doc || !isDesktopHost() || !doc.imageScope) return '';
+    return String(doc.imageScope);
   }
 
   function renderPreview(opts) {
@@ -1206,7 +1212,7 @@
     const doc = currentDoc();
     if (!doc) return;
     const t0 = performance.now();
-    const result = MdReader.render(doc.content, { imageBase: desktopImageBase(doc) });
+    const result = MdReader.render(doc.content, { imageScope: desktopImageScope(doc) });
     state.headings = result.headings;
     state.codeBlocks = result.codeBlocks;
     els.preview.innerHTML = result.html;
@@ -1473,7 +1479,7 @@
     const files = Array.from(fileList || []);
     const accepted = files.filter((f) => /\.(md|markdown|mdown|mkd|txt)$/i.test(f.name) || (f.type && f.type.indexOf('text/') === 0));
     if (!accepted.length) {
-      toast('请选择 Markdown 或文本文件（.md / .markdown / .txt）');
+      toast('请选择 Markdown 或文本文件（.md / .markdown / .mdown / .mkd / .txt）');
       return;
     }
     let lastId = null;
@@ -2625,7 +2631,12 @@
   }
 
   function desktopStatusIsDefault(status) {
-    return !!(status && status.isDefault === true);
+    if (!status) return false;
+    // 仅当 .md 与 .markdown 均为 MdReader 时才视为完全默认；旧宿主状态无扩展字段时回退 isDefault
+    if (status.md && status.markdown) {
+      return !!(status.md.isDefault === true && status.markdown.isDefault === true);
+    }
+    return status.isDefault === true;
   }
 
   function desktopIsDefaultNow() {
@@ -2641,11 +2652,24 @@
       if (!d.active) {
         els.aboutDefaultAppStatus.textContent = '当前为网页预览模式；Windows 桌面版可将 MdReader 设为 .md / .markdown 的默认程序。';
       } else if (isDefault) {
-        els.aboutDefaultAppStatus.textContent = 'MdReader 已是 .md 文件的默认程序，双击 .md 文件即可直接打开。';
+        els.aboutDefaultAppStatus.textContent = 'MdReader 已是 .md / .markdown 文件的默认程序，双击即可直接打开。';
       } else {
         const md = (status && status.md) || {};
-        const current = md.appName && md.appName !== '未设置' ? md.appName : '';
-        els.aboutDefaultAppStatus.textContent = (current ? '当前 .md 默认程序：' + current + '。' : '尚未设置 .md 文件的默认程序。')
+        const mk = (status && status.markdown) || {};
+        const mdDefault = md.isDefault === true;
+        const mkDefault = mk.isDefault === true;
+        const currentMd = md.appName && md.appName !== '未设置' ? md.appName : '';
+        const currentMk = mk.appName && mk.appName !== '未设置' ? mk.appName : '';
+        let detail = '';
+        if (mdDefault && !mkDefault) {
+          detail = '当前 .md 已由 MdReader 打开；.markdown 默认程序：' + (currentMk || '其他程序') + '。';
+        } else if (!mdDefault && mkDefault) {
+          detail = '当前 .markdown 已由 MdReader 打开；.md 默认程序：' + (currentMd || '其他程序') + '。';
+        } else {
+          detail = (currentMd ? '当前 .md 默认程序：' + currentMd + '。' : '尚未设置 .md 文件的默认程序。')
+            + (currentMk ? '当前 .markdown 默认程序：' + currentMk + '。' : '尚未设置 .markdown 文件的默认程序。');
+        }
+        els.aboutDefaultAppStatus.textContent = detail
           + '设为默认后，双击 .md / .markdown 文件即可用 MdReader 打开。';
       }
     }
@@ -2727,7 +2751,7 @@
         toast('已将 MdReader 设为默认程序');
       }
     } else if (wasBusy && els.defaultAppPromptNote && desktopPromptVisible()) {
-      els.defaultAppPromptNote.textContent = '暂未检测到默认程序变更：请确认已在系统设置中将 .md 设为 MdReader，或查看「手动设置方法」。';
+      els.defaultAppPromptNote.textContent = '暂未检测到完整的默认程序变更：请确认已在系统设置中将 .md 与 .markdown 均设为 MdReader，或查看「手动设置方法」。';
       els.defaultAppPromptNote.hidden = false;
     }
     syncDefaultAppUi();
@@ -2787,18 +2811,25 @@
       }
       if (!file.content.trim()) emptyCount++;
       const filePath = String(file.path || '');
-      const existing = filePath ? state.docs.find((d) => d.kind === 'local' && d.desktopPath === filePath) : null;
+      const imageScope = String(file.imageScope || '');
+      const pathKey = filePath.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+      const existing = pathKey
+        ? state.docs.find((d) => d.kind === 'local'
+          && String(d.desktopPath || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase() === pathKey)
+        : null;
       if (existing) {
         existing.name = name;
         existing.content = file.content;
         existing.size = size;
         existing.lastModified = 0;
+        existing.imageScope = imageScope;
         lastId = existing.id;
       } else {
         const id = 'desktop-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
         state.docs.push({
           id: id, name: name, kind: 'local', badge: '本地', original: null,
-          content: file.content, size: size, lastModified: 0, desktopPath: filePath
+          content: file.content, size: size, lastModified: 0,
+          desktopPath: filePath, imageScope: imageScope
         });
         lastId = id;
       }
@@ -3356,7 +3387,7 @@
 
       if (target === els.searchInput && (e.key === 'Enter' || e.key === 'Escape')) return;
 
-      if (mod && !e.altKey && key === 'o') { e.preventDefault(); els.fileInput.click(); return; }
+      if (mod && !e.altKey && key === 'o') { e.preventDefault(); requestOpenLocalFile(); return; }
       if (mod && !e.altKey && key === 's') { e.preventDefault(); handleExport('md'); return; }
       if (mod && !e.altKey && key === 'f') { e.preventDefault(); openSearch(); return; }
       if (mod && !e.altKey && key === 'e') { e.preventDefault(); toggleReadEdit(); return; }

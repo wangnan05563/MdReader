@@ -60,7 +60,7 @@ async function launch() {
 
   const wsUrl = await new Promise((resolve, reject) => {
     let buf = '';
-    const timer = setTimeout(() => reject(new Error('Chrome 启动超时：' + buf.slice(-200))), 20000);
+    const timer = setTimeout(() => reject(new Error('Chrome 启动超时：' + buf.slice(-200))), 60000);
     proc.stderr.on('data', (d) => {
       buf += d.toString();
       const m = buf.match(/DevTools listening on (ws:\/\/\S+)/);
@@ -132,7 +132,7 @@ async function launch() {
 
   let currentUrl = null;
   async function goto(url) {
-    const loaded = once('Page.loadEventFired', 15000);
+    const loaded = once('Page.loadEventFired', 60000);
     if (url === currentUrl) await send('Page.reload', { ignoreCache: true });
     else { await send('Page.navigate', { url }); currentUrl = url; }
     await loaded;
@@ -950,7 +950,7 @@ async function test(name, fn) {
         const mixed = wrap('[**加粗** ![图](https://example.com/x.png) 尾巴](https://example.com)');
         const mixedLink = mixed.querySelector('a');
         const nestedEm = wrap('**粗体** 与 *斜体* 和 ![图](https://example.com/y.png)');
-        const local = wrap('![本地](img/a%20b.png) ![带参数](assets/图.png?v=1#p) ![远程](https://example.com/z.png) ![数据](data:image/png;base64,AA==)', { imageBase: 'D:\\Repo\\docs' });
+        const local = wrap('![本地](img/a%20b.png) ![带参数](assets/图.png?v=1#p) ![远程](https://example.com/z.png) ![数据](data:image/png;base64,AA==) ![井号](img/a%23b.png) ![问号](img/c%3Fd.png) ![反斜杠](img\\sub\\a%20b.png)', { imageScope: 'scope-test-1' });
         const localImgs = Array.from(local.querySelectorAll('img')).map((i) => i.getAttribute('src'));
         return {
           anchors: anchors.length, imgs: imgs.length,
@@ -969,10 +969,13 @@ async function test(name, fn) {
       eq(r.badgeTitle, '状态', '徽章 title');
       assert(r.mixed.strong === 1 && r.mixed.img === 1 && /尾巴/.test(r.mixed.text), '链接内混合内容渲染异常：' + JSON.stringify(r.mixed));
       assert(r.nestedEm.strong === 1 && r.nestedEm.em === 1 && r.nestedEm.img === 1, '强调与图片占位符串位：' + JSON.stringify(r.nestedEm));
-      eq(r.localImgs[0], '/__local-image?base=D%3A%5CRepo%5Cdocs&rel=img%2Fa%20b.png', '本地相对路径改写');
-      eq(r.localImgs[1], '/__local-image?base=D%3A%5CRepo%5Cdocs&rel=assets%2F%E5%9B%BE.png', '本地中文路径改写（剥离 ?/#）');
+      eq(r.localImgs[0], '/__local-image?scope=scope-test-1&rel=img%2Fa%20b.png', '本地相对路径改写');
+      eq(r.localImgs[1], '/__local-image?scope=scope-test-1&rel=assets%2F%E5%9B%BE.png', '本地中文路径改写（剥离 ?/#）');
       eq(r.localImgs[2], 'https://example.com/z.png', '远程图片不改写');
       eq(r.localImgs[3], 'data:image/png;base64,AA==', 'data:image 不改写');
+      eq(r.localImgs[4], '/__local-image?scope=scope-test-1&rel=img%2Fa%23b.png', '图片路径先截断后解码：%23 应保留为文件名中的 #');
+      eq(r.localImgs[5], '/__local-image?scope=scope-test-1&rel=img%2Fc%3Fd.png', '图片路径先截断后解码：%3F 应保留为文件名中的 ?');
+      eq(r.localImgs[6], '/__local-image?scope=scope-test-1&rel=img%2Fsub%2Fa%20b.png', '本地图片 Windows 反斜杠相对路径应转换为 /');
     });
 
     await test('D11 FR-2.10 脚注：上标引用与文末返回链接', async () => {

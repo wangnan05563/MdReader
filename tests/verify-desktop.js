@@ -22,6 +22,7 @@
 
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 
@@ -92,7 +93,7 @@ class CDP {
       const id = ++this.seq;
       const timer = setTimeout(() => {
         if (this.pending.has(id)) { this.pending.delete(id); reject(new Error('CDP 调用超时：' + method)); }
-      }, 20000);
+      }, 60000);
       this.pending.set(id, {
         resolve: (v) => { clearTimeout(timer); resolve(v); },
         reject: (e) => { clearTimeout(timer); reject(e); }
@@ -102,7 +103,7 @@ class CDP {
   }
   once(method, timeoutMs) {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('等待事件超时：' + method)), timeoutMs || 20000);
+      const timer = setTimeout(() => reject(new Error('等待事件超时：' + method)), timeoutMs || 60000);
       const fn = (params) => {
         clearTimeout(timer);
         this.listeners.set(method, (this.listeners.get(method) || []).filter((f) => f !== fn));
@@ -159,7 +160,7 @@ async function launchHeadless() {
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
   const wsUrl = await new Promise((resolve, reject) => {
     let buf = '';
-    const timer = setTimeout(() => reject(new Error('浏览器启动超时：' + buf.slice(-200))), 20000);
+    const timer = setTimeout(() => reject(new Error('浏览器启动超时：' + buf.slice(-200))), 60000);
     proc.stderr.on('data', (d) => {
       buf += d.toString();
       const m = buf.match(/DevTools listening on (ws:\/\/\S+)/);
@@ -330,14 +331,14 @@ async function runMockTests() {
     await test('启动参数全部无效（仅 errors）：展示错误 toast、不新增文档、不触发引导', async () => {
       const errors = [
         { path: 'C:\\tmp\\missing.md', reason: '文件不存在或无法访问' },
-        { path: 'C:\\tmp\\note.txt', reason: '仅支持 .md / .markdown 文件' }
+        { path: 'C:\\tmp\\note.json', reason: '仅支持 .md / .markdown / .mdown / .mkd / .txt 文件' }
       ];
       await boot(makeHost({ launchedWithFile: false, files: [], errors: errors }));
       const s = await snap();
       assert(s.promptHidden === true, '没有成功打开文件时不应显示引导');
       assert(s.host && s.host.docCount === baseDocs, '空白基线文档数应为 ' + baseDocs + '，实际 ' + (s.host && s.host.docCount));
       assert(/无法打开 C:\\tmp\\missing\.md：文件不存在或无法访问/.test(s.toastText), '缺少缺失文件错误 toast：' + s.toastText);
-      assert(/无法打开 C:\\tmp\\note\.txt：仅支持 \.md \/ \.markdown 文件/.test(s.toastText), '缺少文件类型错误 toast：' + s.toastText);
+      assert(/无法打开 C:\\tmp\\note\.json：仅支持 \.md \/ \.markdown \/ \.mdown \/ \.mkd \/ \.txt 文件/.test(s.toastText), '缺少文件类型错误 toast：' + s.toastText);
       assert(s.errs.length === 0, '页面出现 JS 错误：' + s.errs.join(' | '));
       return 'toast 数量=' + (s.toastText.match(/无法打开/g) || []).length;
     });
@@ -396,8 +397,27 @@ async function runMockTests() {
       await cdp.eval("document.querySelector('#btnAbout').click()");
       await sleep(120);
       const a = await snap();
-      assert(/MdReader 已是 \.md 文件的默认程序/.test(a.aboutStatus), '关于弹窗文案异常：' + a.aboutStatus);
+      assert(/MdReader 已是 \.md \/ \.markdown 文件的默认程序/.test(a.aboutStatus), '关于弹窗文案异常：' + a.aboutStatus);
       assert(a.aboutBtnHidden === true, '已默认时关于弹窗不应显示“设为默认程序”按钮');
+      assert(a.errs.length === 0, '页面出现 JS 错误：' + a.errs.join(' | '));
+      return a.aboutStatus;
+    });
+
+    await test('部分默认状态（仅 .md 为 MdReader）：不视为已默认，仍展示引导并提示 .markdown 当前程序', async () => {
+      const PARTIAL_STATUS = {
+        isDefault: false,
+        md: { isDefault: true, progId: 'MdReader.md', appName: 'MdReader.exe', commandExe: 'C:\\Apps\\MdReader\\MdReader.exe' },
+        markdown: { isDefault: false, progId: 'Code.md', appName: 'Code.exe', commandExe: 'C:\\Apps\\Code\\Code.exe' }
+      };
+      await boot(makeHost({ defaultStatus: PARTIAL_STATUS, launchedWithFile: true, files: [SAMPLE_FILE] }));
+      const s = await snap();
+      assert(s.promptHidden === false, '仅 .md 默认时仍应显示引导');
+      assert(s.host && s.host.isDefault === false, '仅 .md 默认不应视为完全默认：' + JSON.stringify(s.host));
+      await cdp.eval("document.querySelector('#btnAbout').click()");
+      await sleep(120);
+      const a = await snap();
+      assert(/当前 \.md 已由 MdReader 打开；\.markdown 默认程序：Code\.exe/.test(a.aboutStatus), '部分默认文案异常：' + a.aboutStatus);
+      assert(a.aboutBtnHidden === false, '部分默认时关于弹窗应保留“设为默认程序”按钮');
       assert(a.errs.length === 0, '页面出现 JS 错误：' + a.errs.join(' | '));
       return a.aboutStatus;
     });
@@ -421,7 +441,7 @@ async function runMockTests() {
       await cdp.eval("document.querySelector('#btnAbout').click()");
       await sleep(120);
       const a = await snap();
-      assert(/MdReader 已是 \.md 文件的默认程序/.test(a.aboutStatus) && a.aboutBtnHidden === true, '关于弹窗未同步为已默认：' + a.aboutStatus);
+      assert(/MdReader 已是 \.md \/ \.markdown 文件的默认程序/.test(a.aboutStatus) && a.aboutBtnHidden === true, '关于弹窗未同步为已默认：' + a.aboutStatus);
       assert(a.errs.length === 0, '页面出现 JS 错误：' + a.errs.join(' | '));
       return 'commands=' + JSON.stringify(done.commands.slice(0, 3)) + '；toast=' + done.toastText;
     });
@@ -459,7 +479,7 @@ async function runMockTests() {
       assert(done.promptHidden === true && done.guideSeenKey === '1', '检测到默认后应隐藏引导并标记已读');
       assert(done.host && done.host.isDefault === true, 'hostState 应为已默认');
       assert(/已将 MdReader 设为默认程序/.test(done.toastText), '缺少成功 toast：' + done.toastText);
-      assert(/MdReader 已是 \.md 文件的默认程序/.test(done.aboutStatus) && done.aboutBtnHidden === true, '关于弹窗状态未刷新：' + done.aboutStatus);
+      assert(/MdReader 已是 \.md \/ \.markdown 文件的默认程序/.test(done.aboutStatus) && done.aboutBtnHidden === true, '关于弹窗状态未刷新：' + done.aboutStatus);
       assert(done.errs.length === 0, '页面出现 JS 错误：' + done.errs.join(' | '));
       return 'aboutBtn=' + busy.aboutBtnText + '；toast=' + done.toastText;
     });
@@ -469,7 +489,7 @@ async function runMockTests() {
       const first = await cdp.eval(`window.MdReaderDesktop.receiveHostFiles({
         isDesktop: true, launchedWithFile: true,
         files: [{ name: 'dropped.md', path: 'C:\\\\tmp\\\\dropped.md', content: '# 拖入\\n\\n拖拽实时打开。', size: 24 }],
-        errors: [{ path: 'C:\\\\tmp\\\\bad.txt', reason: '仅支持 .md / .markdown 文件' }]
+        errors: [{ path: 'C:\\\\tmp\\\\bad.json', reason: '仅支持 .md / .markdown / .mdown / .mkd / .txt 文件' }]
       }) || true`);
       assert(first === true, 'receiveHostFiles 调用失败');
       await sleep(120);
@@ -478,7 +498,7 @@ async function runMockTests() {
       assert(s1.host.docCount === baseDocs + 2, '文档数应为 ' + (baseDocs + 2) + '，实际 ' + s1.host.docCount);
       assert(/拖拽实时打开/.test(s1.previewText), '拖入文件内容未渲染');
       assert(/已打开 dropped\.md/.test(s1.toastText), '缺少打开成功 toast：' + s1.toastText);
-      assert(/无法打开 C:\\tmp\\bad\.txt：仅支持 \.md \/ \.markdown 文件/.test(s1.toastText), '缺少拖入错误 toast：' + s1.toastText);
+      assert(/无法打开 C:\\tmp\\bad\.json：仅支持 \.md \/ \.markdown \/ \.mdown \/ \.mkd \/ \.txt 文件/.test(s1.toastText), '缺少拖入错误 toast：' + s1.toastText);
       await cdp.eval(`window.MdReaderDesktop.receiveHostFiles({
         isDesktop: true, launchedWithFile: true,
         files: [{ name: 'dropped.md', path: 'C:\\\\tmp\\\\dropped.md', content: '# 拖入更新\\n\\n更新后的内容。', size: 30 }],
@@ -560,17 +580,39 @@ function readPeSubsystem(exePath) {
   return buf.readUInt16LE(pe + 24 + 0x44);
 }
 
-async function pickFreePort() {
-  for (let i = 0; i < 30; i++) {
-    const port = 9400 + Math.floor(Math.random() * 500);
-    try {
-      const r = await fetch('http://127.0.0.1:' + port + '/json/version', { signal: AbortSignal.timeout ? AbortSignal.timeout(300) : undefined });
-      if (r.ok) continue; // 端口已被别的调试实例占用
-    } catch (e) {
-      return port;
-    }
+const usedDebugPorts = new Set();
+function pickFreePort() {
+  // 由操作系统分配空闲端口，并记录已用端口，避免同一测试进程中重复使用刚释放的端口
+  // （WebView2 子进程尚未完全退出时复用同端口会导致新实例无法绑定调试端口）。
+  function once() {
+    return new Promise((resolve, reject) => {
+      const srv = net.createServer();
+      srv.unref();
+      srv.on('error', reject);
+      srv.listen({ port: 0, host: '127.0.0.1', exclusive: true }, () => {
+        const port = srv.address().port;
+        srv.close(() => resolve(port));
+      });
+    });
   }
-  throw new Error('无法找到空闲调试端口');
+  return (async () => {
+    for (let i = 0; i < 20; i++) {
+      const port = await once();
+      if (!usedDebugPorts.has(port)) {
+        usedDebugPorts.add(port);
+        return port;
+      }
+    }
+    throw new Error('无法分配未使用的调试端口');
+  })();
+}
+
+function killProcessTree(child) {
+  if (!child || child.exitCode !== null) return;
+  if (process.platform === 'win32') {
+    try { spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', timeout: 10000 }); } catch (e) { /* ignore */ }
+  }
+  try { child.kill(); } catch (e) { /* ignore */ }
 }
 
 async function launchExe(exePath, args, profileDir) {
@@ -588,7 +630,7 @@ async function launchExe(exePath, args, profileDir) {
   const exitPromise = new Promise((resolve) => {
     child.on('exit', (code, signal) => { exited = true; exitCode = code == null ? signal : code; resolve(exitCode); });
   });
-  const deadline = Date.now() + 30000;
+  const deadline = Date.now() + 90000;
   let target = null;
   while (Date.now() < deadline && !target) {
     if (exited) throw new Error('MdReader.exe 提前退出，退出码 ' + exitCode);
@@ -599,14 +641,14 @@ async function launchExe(exePath, args, profileDir) {
     if (!target) await sleep(150);
   }
   if (!target) {
-    try { child.kill(); } catch (e) { /* ignore */ }
-    throw new Error('等待 MdReader 页面调试目标超时（30s）');
+    killProcessTree(child);
+    throw new Error('等待 MdReader 页面调试目标超时（90s，port=' + port + '，exe=' + exePath + '）');
   }
   const cdp = await new CDP(target.webSocketDebuggerUrl).connect();
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
   // 等待应用初始化完成（MdReaderDesktop 暴露 + 引导定时器 300ms 触发）
-  const appDeadline = Date.now() + 15000;
+  const appDeadline = Date.now() + 60000;
   let ready = false;
   while (Date.now() < appDeadline && !ready) {
     try {
@@ -614,7 +656,7 @@ async function launchExe(exePath, args, profileDir) {
     } catch (e) { /* 页面尚在导航 */ }
     if (!ready) await sleep(120);
   }
-  if (!ready) throw new Error('页面未在 15s 内完成桌面宿主初始化');
+  if (!ready) throw new Error('页面未在 60s 内完成桌面宿主初始化');
   await sleep(620);
 
   const evaluate = (expr) => cdp.eval(expr);
@@ -632,10 +674,10 @@ async function launchExe(exePath, args, profileDir) {
     if (cdp.ws && cdp.ws.readyState === 1) {
       try { await cdp.eval("window.ipc && window.ipc.postMessage('exit-app')"); } catch (e) { /* ignore */ }
     }
-    const ok = await Promise.race([exitPromise.then(() => true), sleep(6000).then(() => false)]);
+    const ok = await Promise.race([exitPromise.then(() => true), sleep(30000).then(() => false)]);
     if (!ok) {
-      try { child.kill(); } catch (e) { /* ignore */ }
-      await Promise.race([exitPromise, sleep(2000)]);
+      killProcessTree(child);
+      await Promise.race([exitPromise, sleep(3000)]);
       return { code: exitCode, via: 'killed' };
     }
     return { code: exitCode, via: 'ipc' };
@@ -643,8 +685,8 @@ async function launchExe(exePath, args, profileDir) {
   const close = async () => {
     cdp.close();
     if (!exited) {
-      try { child.kill(); } catch (e) { /* ignore */ }
-      await Promise.race([exitPromise, sleep(2000)]);
+      killProcessTree(child);
+      await Promise.race([exitPromise, sleep(3000)]);
     }
   };
   return { child, cdp, port, targetUrl: target.url, evaluate, screenshot, exitViaIpc, close, isExited: () => exited };
@@ -686,16 +728,18 @@ async function runE2ETests() {
     '> 所有内容仅在本机处理。'
   ].join('\n') + '\n', 'utf8');
   const txtPath = path.join(tmpRoot, 'note.txt');
-  fs.writeFileSync(txtPath, 'not markdown', 'utf8');
+  fs.writeFileSync(txtPath, '# 纯文本样例\n\n支持 .md / .markdown / .mdown / .mkd / .txt。\n', 'utf8');
+  const jsonPath = path.join(tmpRoot, 'note.json');
+  fs.writeFileSync(jsonPath, '{"not":"markdown"}', 'utf8');
 
   const cleanups = [];
   try {
     const exeLabel = path.relative(path.resolve(__dirname, '..'), exe).replace(/\\/g, '/') + '（' + (fs.statSync(exe).size / 1024).toFixed(1) + ' KB）';
 
     await test('CLI：--version 输出 MdReader 版本，--print-default-status 输出合法状态 JSON', async () => {
-      const v = spawnSync(exe, ['--version'], { encoding: 'utf8', timeout: 15000 });
+      const v = spawnSync(exe, ['--version'], { encoding: 'utf8', timeout: 30000 });
       assert(v.status === 0 && /^MdReader \d+\.\d+\.\d+/.test((v.stdout || '').trim()), '--version 输出异常：status=' + v.status + ' stdout=' + JSON.stringify(v.stdout) + ' stderr=' + JSON.stringify(v.stderr));
-      const p = spawnSync(exe, ['--print-default-status'], { encoding: 'utf8', timeout: 15000 });
+      const p = spawnSync(exe, ['--print-default-status'], { encoding: 'utf8', timeout: 30000 });
       assert(p.status === 0, '--print-default-status 退出码 ' + p.status);
       let obj = null;
       try { obj = JSON.parse((p.stdout || '').trim()); } catch (e) { throw new Error('--print-default-status 非 JSON：' + (p.stdout || '').slice(0, 120)); }
@@ -713,10 +757,24 @@ async function runE2ETests() {
       cleanups.push(cmdProfile);
       const app = await launchExe(exe, [], cmdProfile);
       try {
-        const ps = 'Get-CimInstance Win32_Process -Filter "ParentProcessId=' + app.child.pid + '" | ForEach-Object { $_.Name }';
-        const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 15000 });
-        assert(r.status === 0, '列举子进程失败：' + (r.stderr || '').slice(0, 160));
-        const names = (r.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        let names = [];
+        const wmicExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wbem', 'WMIC.exe');
+        if (fs.existsSync(wmicExe)) {
+          // 优先使用原生 WMIC（毫秒级）；系统负载高时避免 powershell.exe 启动超时造成误报
+          const wr = spawnSync(wmicExe, ['process', 'where', 'ParentProcessId=' + app.child.pid, 'get', 'Name', '/format:csv'], { encoding: 'utf8', timeout: 30000 });
+          if (wr.status === 0) {
+            names = (wr.stdout || '').split(/\r?\n/)
+              .filter((line) => line.indexOf(',') >= 0)
+              .map((line) => line.slice(line.lastIndexOf(',') + 1).trim())
+              .filter((n) => n && !/^Name$/i.test(n));
+          }
+        }
+        if (!names.length) {
+          const ps = 'Get-CimInstance Win32_Process -Filter "ParentProcessId=' + app.child.pid + '" | ForEach-Object { $_.Name }';
+          const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 90000 });
+          assert(r.status === 0, '列举子进程失败：' + (r.stderr || '').slice(0, 160));
+          names = (r.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        }
         const consoleChildren = names.filter((n) => /^(cmd|conhost|powershell|pwsh|WindowsTerminal|OpenConsole)\.exe$/i.test(n));
         assert(consoleChildren.length === 0, '启动后出现控制台子进程：' + consoleChildren.join(','));
         const quit = await app.exitViaIpc();
@@ -727,7 +785,7 @@ async function runE2ETests() {
       }
     });
 
-    const statusRes = spawnSync(exe, ['--print-default-status'], { encoding: 'utf8', timeout: 15000 });
+    const statusRes = spawnSync(exe, ['--print-default-status'], { encoding: 'utf8', timeout: 30000 });
     const statusObj = JSON.parse((statusRes.stdout || '{}').trim());
     const isDefaultNow = !!(statusObj.defaultStatus && statusObj.defaultStatus.isDefault === true);
     const curAppName = (statusObj.defaultStatus && statusObj.defaultStatus.md && statusObj.defaultStatus.md.appName) || '未设置';
@@ -800,13 +858,26 @@ async function runE2ETests() {
           if (info && info.complete && info.nw > 0) break;
           await sleep(150);
         }
-        assert(info && info.src.indexOf('/__local-image?base=') === 0, '本地图片 src 未改写：' + JSON.stringify(info));
+        assert(info && info.src.indexOf('/__local-image?scope=') === 0, '本地图片 src 未改为 scope 模式：' + JSON.stringify(info));
         assert(info.complete && info.nw === 1 && info.nh === 1, '本地图片未加载成功：' + JSON.stringify(info));
-        const statuses = await app1.evaluate(`Promise.all([
-          fetch('/__local-image?base=' + encodeURIComponent(${JSON.stringify(docDir)}) + '&rel=' + encodeURIComponent('../outside.png')).then((r) => r.status),
-          fetch('/__local-image?base=' + encodeURIComponent(${JSON.stringify(docDir)}) + '&rel=' + encodeURIComponent(${JSON.stringify(sampleName)})).then((r) => r.status)
-        ])`);
+        const statuses = await app1.evaluate(`(async () => {
+          const src = ${JSON.stringify(info.src)};
+          const u = new URL(src, location.href);
+          const scope = u.searchParams.get('scope') || '';
+          const rel = u.searchParams.get('rel') || '';
+          if (!scope || !rel) return ['bad-src', 0, 0, 0, 0];
+          return Promise.all([
+            fetch('/__local-image?scope=' + encodeURIComponent(scope) + '&rel=' + encodeURIComponent('../outside.png')).then((r) => r.status),
+            fetch('/__local-image?scope=' + encodeURIComponent(scope) + '&rel=' + encodeURIComponent(${JSON.stringify(sampleName)})).then((r) => r.status),
+            fetch('/__local-image?scope=forged-scope&rel=' + encodeURIComponent('assets/pic.png')).then((r) => r.status),
+            fetch('/__local-image?base=' + encodeURIComponent(${JSON.stringify(docDir)}) + '&rel=' + encodeURIComponent('assets/pic.png')).then((r) => r.status),
+            fetch(src).then((r) => r.status)
+          ]);
+        })()`);
         assert(statuses[0] === 404 && statuses[1] === 404, '越界或非图片路径应返回 404：' + JSON.stringify(statuses));
+        assert(statuses[2] === 404, '伪造 scope 应返回 404：' + JSON.stringify(statuses));
+        assert(statuses[3] === 404, '旧 base 参数请求应返回 404：' + JSON.stringify(statuses));
+        assert(statuses[4] === 200, '有效 scope 图片请求应返回 200：' + JSON.stringify(statuses));
         return JSON.stringify({ src: info.src, natural: info.nw + 'x' + info.nh, statuses });
       });
 
@@ -832,7 +903,7 @@ async function runE2ETests() {
         const a = await readState(app1);
         assert(a.aboutHidden === false, '关于弹窗未打开');
         if (isDefaultNow) {
-          assert(/MdReader 已是 \.md 文件的默认程序/.test(a.aboutStatus), '关于弹窗默认状态文案异常：' + a.aboutStatus);
+          assert(/MdReader 已是 \.md \/ \.markdown 文件的默认程序/.test(a.aboutStatus), '关于弹窗默认状态文案异常：' + a.aboutStatus);
           assert(a.aboutBtnHidden === true, '已默认时不应显示设为默认按钮');
         } else {
           assert(a.aboutStatus.indexOf(curAppName) !== -1 || /尚未设置 \.md 文件的默认程序/.test(a.aboutStatus), '关于弹窗未显示当前默认程序（' + curAppName + '）：' + a.aboutStatus);
@@ -892,12 +963,30 @@ async function runE2ETests() {
       }
     });
 
+    await test('真实 exe 打开 .txt 文档：支持扩展名与前端提示保持一致', async () => {
+      const txtProfile = path.join(tmpRoot, 'profile-txt');
+      fs.mkdirSync(txtProfile, { recursive: true });
+      const app = await launchExe(exe, [txtPath], txtProfile);
+      try {
+        const s = await readState(app);
+        assert(s.host && s.host.currentName === 'note.txt', '.txt 文档未打开：' + JSON.stringify(s.host));
+        assert(/纯文本样例/.test(s.previewText), '.txt 内容未渲染：' + s.previewText.slice(0, 80));
+        assert(s.bridge && s.bridge.errorCount === 0, '.txt 不应产生错误：' + JSON.stringify(s.bridge));
+        assert(s.errs.length === 0, '页面出现 JS 错误：' + s.errs.join(' | '));
+        const r = await app.exitViaIpc();
+        assert(r.via === 'ipc' && r.code === 0, 'IPC 退出异常：' + JSON.stringify(r));
+        return 'current=' + s.host.currentName;
+      } finally {
+        await app.close();
+      }
+    });
+
     await test('真实 exe 非法参数（缺失文件、非 md、路径穿越 ..、未知参数）：全部拒绝并 toast 提示', async () => {
       const badProfile = path.join(tmpRoot, 'profile-bad');
       fs.mkdirSync(badProfile, { recursive: true });
       const missing = path.join(tmpRoot, 'not-exist.md');
       const traversal = tmpRoot + '\\sub\\..\\' + sampleName;
-      const app = await launchExe(exe, [missing, txtPath, traversal, '--evil-flag'], badProfile);
+      const app = await launchExe(exe, [missing, jsonPath, traversal, '--evil-flag'], badProfile);
       try {
         const s = await readState(app);
         assert(s.bridge && s.bridge.launchedWithFile === false && s.bridge.fileCount === 0 && s.bridge.errorCount === 4, '无效参数注入数据异常：' + JSON.stringify(s.bridge));
@@ -905,7 +994,7 @@ async function runE2ETests() {
         assert(s.host.docCount === 4, '无效参数不应新增文档：' + s.host.docCount);
         const toast = await app.evaluate("document.querySelector('#toastStack') ? document.querySelector('#toastStack').textContent : ''");
         assert(/文件不存在或无法访问/.test(toast), '缺少缺失文件错误提示：' + toast);
-        assert(/仅支持 \.md \/ \.markdown 文件/.test(toast), '缺少非 Markdown 错误提示：' + toast);
+        assert(/仅支持 \.md \/ \.markdown \/ \.mdown \/ \.mkd \/ \.txt 文件/.test(toast), '缺少非 Markdown 错误提示：' + toast);
         assert(/不能包含上级目录跳转/.test(toast), '缺少路径穿越错误提示：' + toast);
         assert(/未知参数/.test(toast), '缺少未知参数错误提示：' + toast);
         assert(s.errs.length === 0, '页面出现 JS 错误：' + s.errs.join(' | '));

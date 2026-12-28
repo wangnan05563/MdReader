@@ -8,8 +8,8 @@
       1. 环境检测（git / 构建脚本 / 目录 / remote / 发布凭据）
       2. 调用构建打包脚本生成 release/ 产物（含当日递增版本号）
       3. 确认发布版本号并生成发布说明
-      4. git add / commit / tag / push
-      5. 创建 GitHub Release 并上传 release/ 中的发布包
+      4. git add（仅 package.json 与构建序号状态文件）/ commit / tag / push（支持失败后幂等重跑）
+      5. 创建 GitHub Release 并上传 release/ 中符合 assetPattern 的发布包
       6. 校验发布结果并输出汇总
     任意步骤失败立即打印原因并中止（非 0 退出码），关键操作同时记录到控制台与 release/publish.log。
 
@@ -125,6 +125,39 @@ function Get-GitHubSlug {
     return $null
 }
 
+function ConvertTo-RepoRelativePath {
+    param([string]$Path)
+    $p = ([string]$Path).Trim().Replace('\', '/')
+    while ($p.StartsWith('./')) { $p = $p.Substring(2) }
+    return $p
+}
+
+function Get-WorktreeOtherChanges {
+    param(
+        [string]$GitExe,
+        [string]$Root,
+        [string[]]$Allowed
+    )
+    $allowedNorm = @($Allowed | ForEach-Object { ConvertTo-RepoRelativePath $_ })
+    $others = New-Object System.Collections.ArrayList
+    $queries = @(
+        @('diff', '--name-only'),
+        @('diff', '--cached', '--name-only'),
+        @('ls-files', '--others', '--exclude-standard')
+    )
+    foreach ($q in $queries) {
+        $res = Invoke-Native $GitExe (@('-C', $Root) + $q)
+        if ($res.Code -ne 0) { continue }
+        foreach ($line in @($res.Output)) {
+            $p = ConvertTo-RepoRelativePath ([string]$line)
+            if ($p -and ($allowedNorm -notcontains $p) -and ($others -notcontains $p)) {
+                [void]$others.Add($p)
+            }
+        }
+    }
+    return @($others)
+}
+
 try {
     Write-Log '============================================================' 'DarkGray'
     Write-Log '  MdReader 一键发布' 'White'
@@ -136,6 +169,10 @@ try {
     $cfg = [System.IO.File]::ReadAllText($ConfigFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
     $projectName = [string]$cfg.project.name
     $pkgPath = Get-RepoPath ([string]$cfg.project.packageJson)
+    $allowedPublishPaths = @(
+        (ConvertTo-RepoRelativePath ([string]$cfg.project.packageJson)),
+        (ConvertTo-RepoRelativePath ([string]$cfg.project.seqStateFile))
+    ) | Select-Object -Unique
     $releaseDir = Get-RepoPath ([string]$cfg.build.releaseDir)
     $buildPs1 = Get-RepoPath ([string]$cfg.publish.buildScript)
     $totalSteps = 6
@@ -165,7 +202,11 @@ try {
     Write-Log ("  origin  ：{0}（{1}）" -f $remoteUrl, $slug)
     $r = Invoke-Native $gitExe @('-C', $RepoRoot, 'status', '--porcelain')
     $dirtyCount = @($r.Output | Where-Object { $_ -and $_.Trim() }).Count
-    Write-Log ("  工作区待提交变更：{0} 项（发布时将一并提交）" -f $dirtyCount)
+    Write-Log ("  工作区变更：{0} 项（仅允许发布版本文件：{1}）" -f $dirtyCount, ($allowedPublishPaths -join ', '))
+    $otherDirty = @(Get-WorktreeOtherChanges -GitExe $gitExe -Root $RepoRoot -Allowed $allowedPublishPaths)
+    if ($otherDirty.Count -gt 0) {
+        throw ("工作区存在非发布版本文件变更，请先提交或清理后再发布：{0}" -f ($otherDirty -join ', '))
+    }
 
     $apiBase = ([string]$cfg.publish.apiBase).TrimEnd('/')
     $uploadBase = ([string]$cfg.publish.uploadBase).TrimEnd('/')
@@ -189,7 +230,7 @@ try {
         }
     }
     $nodeExe = Resolve-Tool 'node'
-    if ($nodeExe) { Write-Log ("  Node.js：{0}" -f (& $nodeExe --version 2>$null | Select-Object -First 1)) } else { Write-Log '  Node.js：未检测到（若跳过测试可继续，构建仍可完成）' 'Yellow' }
+    if ($nodeExe) { Write-Log ("  Node.js：{0}" -f (& $nodeExe --version 2>$null | Select-Object -First 1)) } else { Write-Log '  Node.js：未检测到（前端测试将跳过，cargo 测试仍会执行）' 'Yellow' }
 
     # ------------------------------------------------------------------ [2/6]
     Write-Step 2 $totalSteps '执行构建打包'
@@ -218,6 +259,11 @@ try {
     $latest = [System.IO.File]::ReadAllText($latestPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
     $buildVersion = [string]$latest.version
     $zipName = [string]$latest.zip
+    $assetPattern = [string]$cfg.publish.assetPattern
+    if (-not $assetPattern) { throw 'build-config.json 缺少 publish.assetPattern 配置。' }
+    if (-not ($zipName -like $assetPattern)) {
+        throw ("发布包 {0} 与 publish.assetPattern（{1}）不匹配，请检查 build-config.json。" -f $zipName, $assetPattern)
+    }
     $zipPath = Join-Path $releaseDir $zipName
     if (-not (Test-Path -LiteralPath $zipPath)) { throw ("发布包不存在：{0}（请重新构建）" -f $zipPath) }
     $zipItem = Get-Item -LiteralPath $zipPath
@@ -228,7 +274,6 @@ try {
     Write-Step 3 $totalSteps '确认发布版本与发布说明'
     $pkgObj = [System.IO.File]::ReadAllText($pkgPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
     $ver = ([string]$Version).Trim()
-    $verFromPrompt = $false
     if ($ver) {
         Write-Log ("  使用命令行指定的发布版本号：{0}" -f $ver)
     } else {
@@ -241,17 +286,19 @@ try {
         } else {
             $inputText = Read-Host ("请输入发布版本号（直接回车使用 {0}）" -f $defaultVer)
             if ([string]::IsNullOrWhiteSpace($inputText)) { $ver = $defaultVer; Write-Log ("  使用默认发布版本号：{0}" -f $ver) }
-            else { $ver = $inputText.Trim(); $verFromPrompt = $true }
+            else { $ver = $inputText.Trim() }
         }
     }
     if ($ver.StartsWith('v') -or $ver.StartsWith('V')) { $ver = $ver.Substring(1) }
     if ($ver -notmatch '^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$') {
         throw ("版本号格式非法：'{0}'。只允许字母、数字、点、下划线、连字符，且以字母或数字开头。" -f $ver)
     }
+    if ($ver -ne $buildVersion) {
+        throw ("发布版本 {0} 与构建产物版本 {1} 不一致；请重新构建，或确认 package.json 与 release/latest.json 一致（-SkipBuild 不支持跨版本发布）。" -f $ver, $buildVersion)
+    }
     $tagPrefix = [string]$cfg.publish.tagPrefix
     $tag = $tagPrefix + $ver
     Write-Log ("  发布标签：{0}" -f $tag) 'Green'
-    if ($verFromPrompt) { Write-Log ("  提示：本次发布包文件名使用构建版本 {0}，标签使用手动输入版本 {1}" -f $buildVersion, $tag) 'Yellow' }
 
     # 发布说明
     $notesRel = ([string]$cfg.publish.notesFile).Replace('{tag}', $tag)
@@ -286,38 +333,85 @@ try {
     $commitMsg = "release: $tag"
     if ($DryRun) {
         Write-Log '  [DryRun] 将执行：' 'Yellow'
-        Write-Log ("    git add -A")
+        Write-Log ("    git add -- {0}" -f ($allowedPublishPaths -join ' '))
         Write-Log ("    git commit -m `"{0}`"（若无变更则跳过）" -f $commitMsg)
-        Write-Log ("    git tag -a {0} -m `"{1} {0}`"" -f $tag, $projectName)
+        Write-Log ("    git tag -a {0} -m `"{1} {0}`"（标签已存在且指向当前提交时跳过）" -f $tag, $projectName)
         Write-Log ("    git push origin {0}" -f $branch)
-        Write-Log ("    git push origin {0}" -f $tag)
+        Write-Log ("    git push origin {0}（远端标签已指向同一提交时跳过）" -f $tag)
     } else {
-        # 标签已存在检查（本地 + 远端）
-        $t = Invoke-Native $gitExe @('-C', $RepoRoot, 'rev-parse', '-q', '--verify', ("refs/tags/" + $tag))
-        if ($t.Code -eq 0) { throw ("本地已存在标签 {0}，请更换版本号（-Version）后重试。" -f $tag) }
+        $otherDirty = @(Get-WorktreeOtherChanges -GitExe $gitExe -Root $RepoRoot -Allowed $allowedPublishPaths)
+        if ($otherDirty.Count -gt 0) {
+            throw ("提交前发现非发布版本文件变更，已中止：{0}" -f ($otherDirty -join ', '))
+        }
 
-        $a = Invoke-Native $gitExe @('-C', $RepoRoot, 'add', '-A')
-        if ($a.Code -ne 0) { throw ("git add -A 失败：{0}" -f ($a.Output -join ' `n')) }
+        $headRes = Invoke-Native $gitExe @('-C', $RepoRoot, 'rev-parse', 'HEAD')
+        $headCommit = ([string]($headRes.Output | Select-Object -First 1)).Trim()
+
+        $stagePaths = @()
+        foreach ($rel in $allowedPublishPaths) {
+            if (Test-Path -LiteralPath (Get-RepoPath $rel)) { $stagePaths += $rel }
+        }
+        if ($stagePaths.Count -gt 0) {
+            $a = Invoke-Native $gitExe (@('-C', $RepoRoot, 'add', '--') + $stagePaths)
+            if ($a.Code -ne 0) { throw ("git add 失败：{0}" -f ($a.Output -join ' `n')) }
+        }
         $d = Invoke-Native $gitExe @('-C', $RepoRoot, 'diff', '--cached', '--quiet')
         if ($d.Code -eq 0) {
-            Write-Log '  没有需要提交的变更（工作区干净），跳过 commit' 'Yellow'
+            Write-Log '  没有需要提交的版本文件变更，跳过 commit' 'Yellow'
         } else {
+            $stagedRes = Invoke-Native $gitExe @('-C', $RepoRoot, 'diff', '--cached', '--name-only')
+            $stagedOutside = @($stagedRes.Output | ForEach-Object { ConvertTo-RepoRelativePath ([string]$_) } |
+                Where-Object { $_ -and ($allowedPublishPaths -notcontains $_) })
+            if ($stagedOutside.Count -gt 0) {
+                throw ("暂存区包含非发布版本文件，已中止提交：{0}" -f ($stagedOutside -join ', '))
+            }
             $c = Invoke-Native $gitExe @('-C', $RepoRoot, 'commit', '-m', $commitMsg) -Echo
             if ($c.Code -ne 0) { throw ("git commit 失败（退出码 {0}）。请检查上方输出（如用户身份未配置）。" -f $c.Code) }
             Write-Log ("  已提交：{0}" -f $commitMsg) 'Green'
+            $headRes = Invoke-Native $gitExe @('-C', $RepoRoot, 'rev-parse', 'HEAD')
+            $headCommit = ([string]($headRes.Output | Select-Object -First 1)).Trim()
         }
 
-        $tg = Invoke-Native $gitExe @('-C', $RepoRoot, 'tag', '-a', $tag, '-m', ("{0} {1}" -f $projectName, $tag))
-        if ($tg.Code -ne 0) { throw ("git tag 失败：{0}" -f ($tg.Output -join ' `n')) }
-        Write-Log ("  已创建标签：{0}" -f $tag) 'Green'
+        # 本地标签：若已存在且指向当前 HEAD，视为上次发布中断后的幂等恢复，跳过创建
+        $localTagRef = "refs/tags/$tag"
+        $localTagCheck = Invoke-Native $gitExe @('-C', $RepoRoot, 'rev-parse', '-q', '--verify', $localTagRef)
+        $localTagCommit = ''
+        if ($localTagCheck.Code -eq 0) {
+            $tagCommitRes = Invoke-Native $gitExe @('-C', $RepoRoot, 'rev-list', '-n', '1', $localTagRef)
+            $localTagCommit = ([string]($tagCommitRes.Output | Select-Object -First 1)).Trim()
+            if ($localTagCommit -ne $headCommit) {
+                throw ("本地已存在标签 {0}，但指向提交 {1} 而非当前 HEAD {2}；请先处理该标签或更换版本号。" -f $tag, $localTagCommit, $headCommit)
+            }
+            Write-Log ("  本地标签已存在且指向当前提交，跳过创建：{0}" -f $tag) 'Yellow'
+        } else {
+            $tg = Invoke-Native $gitExe @('-C', $RepoRoot, 'tag', '-a', $tag, '-m', ("{0} {1}" -f $projectName, $tag))
+            if ($tg.Code -ne 0) { throw ("git tag 失败：{0}" -f ($tg.Output -join ' `n')) }
+            Write-Log ("  已创建标签：{0}" -f $tag) 'Green'
+            $tagCommitRes = Invoke-Native $gitExe @('-C', $RepoRoot, 'rev-list', '-n', '1', $localTagRef)
+            $localTagCommit = ([string]($tagCommitRes.Output | Select-Object -First 1)).Trim()
+        }
 
         $p1 = Invoke-Native $gitExe @('-C', $RepoRoot, 'push', 'origin', $branch) -Echo
-        if ($p1.Code -ne 0) { throw ("git push origin {0} 失败（退出码 {1}）。本地提交与标签已保留；修复网络/权限后执行：git push origin {0} 与 git push origin {2}，或删除本地标签后重跑：git tag -d {2}" -f $branch, $p1.Code, $tag) }
+        if ($p1.Code -ne 0) { throw ("git push origin {0} 失败（退出码 {1}）。本地提交与标签已保留；修复后可重新运行脚本恢复发布。" -f $branch, $p1.Code) }
         Write-Log ("  已推送分支：{0}" -f $branch) 'Green'
 
-        $p2 = Invoke-Native $gitExe @('-C', $RepoRoot, 'push', 'origin', $tag) -Echo
-        if ($p2.Code -ne 0) { throw ("git push origin {0} 失败（退出码 {1}）。分支已推送，标签仍在本地：请执行 git push origin {0} 补推；如需重跑请先 git tag -d {0}。" -f $tag, $p2.Code) }
-        Write-Log ("  已推送标签：{0}" -f $tag) 'Green'
+        # 远端标签检查：支持中断后重跑，不重复推送且校验是否指向同一提交
+        $remotePeeled = Invoke-Native $gitExe @('-C', $RepoRoot, 'ls-remote', '--tags', 'origin', ($localTagRef + '^{}'))
+        $remotePeeledSha = ''
+        if ($remotePeeled.Code -eq 0) {
+            $line = @($remotePeeled.Output | Where-Object { $_ -and $_.Trim() } | Select-Object -First 1)
+            if ($line.Count -gt 0) { $remotePeeledSha = (([string]$line[0]) -split '\s+')[0] }
+        }
+        if ($remotePeeledSha) {
+            if ($remotePeeledSha -ne $localTagCommit) {
+                throw ("远端标签 {0} 指向提交 {1}，与本地 {2} 不一致；请先处理远端标签。" -f $tag, $remotePeeledSha, $localTagCommit)
+            }
+            Write-Log ("  远端标签已存在且指向同一提交，跳过推送：{0}" -f $tag) 'Yellow'
+        } else {
+            $p2 = Invoke-Native $gitExe @('-C', $RepoRoot, 'push', 'origin', $tag) -Echo
+            if ($p2.Code -ne 0) { throw ("git push origin {0} 失败（退出码 {1}）。分支已推送，修复网络/权限后可重新运行脚本恢复发布。" -f $tag, $p2.Code) }
+            Write-Log ("  已推送标签：{0}" -f $tag) 'Green'
+        }
     }
 
     # ------------------------------------------------------------------ [5/6]

@@ -3,7 +3,6 @@
 use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use winreg::enums::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, REG_NONE};
 use winreg::{RegKey, RegValue};
@@ -48,7 +47,7 @@ impl ExtAssociation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefaultStatus {
-    /// 主扩展名 `.md` 的默认程序是否为当前 MdReader
+    /// `.md` 与 `.markdown` 两个扩展名的默认程序均为当前 MdReader 时为 true
     pub is_default: bool,
     pub md: ExtAssociation,
     pub markdown: ExtAssociation,
@@ -102,14 +101,25 @@ pub fn parse_exe_from_command(command: &str) -> Option<String> {
         return if exe.is_empty() { None } else { Some(exe.to_string()) };
     }
     let lower = s.to_ascii_lowercase();
-    if let Some(pos) = lower.find(".exe") {
-        let end = pos + 4;
-        let boundary = end == s.len()
-            || s.as_bytes()[end].is_ascii_whitespace()
-            || s.as_bytes()[end] == b'"';
+    // 无引号命令：遍历所有 `.exe` 候选，优先取最后一个完整边界候选，
+    // 兼容目录名中带 `.exe` 子串且未加引号的路径（如 C:\Tools\my.exe folder\app.exe %1）。
+    let mut search = 0usize;
+    let mut last = None;
+    while search < lower.len() {
+        let Some(rel) = lower[search..].find(".exe") else {
+            break;
+        };
+        let end = search + rel + 3;
+        let boundary = end + 1 == s.len()
+            || s.as_bytes()[end + 1].is_ascii_whitespace()
+            || s.as_bytes()[end + 1] == b'"';
         if boundary {
-            return Some(s[..end].trim().to_string());
+            last = Some(s[..=end].trim().trim_matches('"').to_string());
         }
+        search = end + 1;
+    }
+    if let Some(found) = last {
+        return Some(found);
     }
     s.split_whitespace()
         .next()
@@ -181,7 +191,7 @@ pub fn detect_default_status(exe_path: &Path) -> DefaultStatus {
     let md = detect_for_extension(".md", exe_path);
     let markdown = detect_for_extension(".markdown", exe_path);
     DefaultStatus {
-        is_default: md.is_default,
+        is_default: md.is_default && markdown.is_default,
         md,
         markdown,
     }
@@ -315,32 +325,6 @@ fn shell_execute(target: &str) -> Result<(), String> {
     }
 }
 
-/// 为外部控制台命令附加静默创建标志（Windows 下为 `CREATE_NO_WINDOW`）。
-///
-/// 使用 `CREATE_NO_WINDOW` 时子进程不会创建可见控制台窗口，也不会闪现黑窗，
-/// 但 stdin/stdout/stderr 仍可通过管道重定向正常读写，退出码保持不变。
-#[allow(dead_code)]
-pub fn apply_silent_window(command: &mut Command) -> &mut Command {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    }
-    command
-}
-
-/// 创建静默运行的辅助命令（后台执行，不弹出 cmd/控制台窗口）。
-///
-/// 当前桌面宿主正常启动链路不调用外部命令行；保留统一入口，后续任何后台
-/// 辅助命令（如内置工具检查、脚本调用）都应通过本函数构造，避免直接
-/// `Command::new` 在 Windows 上弹出控制台窗口。
-#[allow(dead_code)]
-pub fn silent_command(program: &str) -> Command {
-    let mut command = Command::new(program);
-    apply_silent_window(&mut command);
-    command
-}
-
 /// 注册关联并打开 Windows「默认应用」设置页，引导用户将 MdReader 设为默认。
 pub fn open_default_apps_settings(exe_path: &Path) -> Result<(), String> {
     register_associations(exe_path)?;
@@ -399,12 +383,13 @@ pub fn pick_open_files(hwnd: isize) -> Vec<String> {
         OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
     };
 
-    const BUF_LEN: usize = 32 * 1024;
+    const BUF_LEN: usize = 64 * 1024;
     let mut buf: Vec<u16> = vec![0; BUF_LEN];
-    let filter: Vec<u16> = "Markdown 文档 (*.md;*.markdown)\0*.md;*.markdown\0所有文件 (*.*)\0*.*\0\0"
-        .encode_utf16()
-        .collect();
-    let title: Vec<u16> = "打开 Markdown 文件\0".encode_utf16().collect();
+    let filter: Vec<u16> =
+        "支持的文件 (*.md;*.markdown;*.mdown;*.mkd;*.txt)\0*.md;*.markdown;*.mdown;*.mkd;*.txt\0Markdown 文档 (*.md;*.markdown)\0*.md;*.markdown\0文本文件 (*.txt)\0*.txt\0\0"
+            .encode_utf16()
+            .collect();
+    let title: Vec<u16> = "打开文本 / Markdown 文件\0".encode_utf16().collect();
     unsafe {
         let mut ofn: OPENFILENAMEW = std::mem::zeroed();
         ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
@@ -487,6 +472,10 @@ mod tests {
             parse_exe_from_command(r#""C:\Tools\MdReader.exe""#).as_deref(),
             Some(r"C:\Tools\MdReader.exe")
         );
+        assert_eq!(
+            parse_exe_from_command(r"C:\Tools\my.exe folder\MdReader.exe %1").as_deref(),
+            Some(r"C:\Tools\my.exe folder\MdReader.exe")
+        );
         assert_eq!(parse_exe_from_command("   "), None);
     }
 
@@ -519,48 +508,23 @@ mod tests {
                 app_name: "MdReader.exe".into(),
                 command_exe: r"C:\MdReader.exe".into(),
             },
-            markdown: ExtAssociation::default(),
+            markdown: ExtAssociation {
+                is_default: true,
+                prog_id: "MdReader.md".into(),
+                app_name: "MdReader.exe".into(),
+                command_exe: r"C:\MdReader.exe".into(),
+            },
         };
         let json = status.to_json();
         assert!(json.starts_with("{\"isDefault\":true,\"md\":{"));
-        assert!(json.contains("\"appName\":\"未设置\""));
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn silent_command_hides_console_but_keeps_pipes_and_exit_code() {
-        use std::process::Stdio;
-
-        let out = silent_command("cmd")
-            .args(["/C", "echo", "MdReaderHiddenOK"])
-            .stdin(Stdio::null())
-            .output()
-            .expect("静默命令应可启动");
-        assert!(out.status.success(), "stdout 捕获命令退出码异常：{:?}", out.status.code());
-        assert!(
-            String::from_utf8_lossy(&out.stdout).contains("MdReaderHiddenOK"),
-            "stdout 未被正确捕获：{}",
-            String::from_utf8_lossy(&out.stdout)
-        );
-
-        let err = silent_command("cmd")
-            .args(["/C", "echo", "MdReaderHiddenErr", "1>&2"])
-            .stdin(Stdio::null())
-            .output()
-            .expect("静默命令应可启动");
-        assert!(err.status.success(), "stderr 捕获命令退出码异常：{:?}", err.status.code());
-        assert!(
-            String::from_utf8_lossy(&err.stderr).contains("MdReaderHiddenErr"),
-            "stderr 未被正确捕获：{}",
-            String::from_utf8_lossy(&err.stderr)
-        );
-
-        let code = silent_command("cmd")
-            .args(["/C", "exit", "7"])
-            .stdin(Stdio::null())
-            .status()
-            .expect("静默命令应可启动");
-        assert_eq!(code.code(), Some(7), "退出码未原样透传：{code:?}");
+        assert!(json.contains("\"markdown\":{"));
+        let partial = DefaultStatus {
+            is_default: false,
+            md: ExtAssociation::default(),
+            markdown: ExtAssociation::default(),
+        };
+        assert!(partial.to_json().starts_with("{\"isDefault\":false"));
+        assert_eq!(partial.md.app_name, "未设置");
     }
 
     #[cfg(target_os = "windows")]

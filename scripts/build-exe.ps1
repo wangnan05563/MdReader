@@ -31,42 +31,14 @@ try { $OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
 
 $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $ScriptDir '..'))
+$CommonScript = Join-Path $ScriptDir 'common.ps1'
+if (-not (Test-Path -LiteralPath $CommonScript)) { throw ("找不到公共辅助脚本：{0}" -f $CommonScript) }
+. $CommonScript
 
 function Write-Step {
     param([int]$Index, [int]$Total, [string]$Title)
     Write-Host ''
     Write-Host ("[{0}/{1}] {2}" -f $Index, $Total, $Title) -ForegroundColor Cyan
-}
-
-function Get-Sha256Hex {
-    param([string]$Path)
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    $fs = [System.IO.File]::OpenRead($Path)
-    try {
-        $hash = $sha.ComputeHash($fs)
-    } finally {
-        $fs.Dispose()
-        $sha.Dispose()
-    }
-    return ([System.BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant()
-}
-
-function Get-PeSubsystem {
-    # 读取 PE OptionalHeader.Subsystem：2 = Windows GUI（无控制台窗口），3 = Windows CUI（控制台）
-    param([string]$Path)
-    $fs = [System.IO.File]::OpenRead($Path)
-    $br = New-Object System.IO.BinaryReader($fs)
-    try {
-        $fs.Position = 0x3C
-        $peOffset = $br.ReadInt32()
-        if ($peOffset -lt 0 -or ($peOffset + 0x60) -gt $fs.Length) { throw ("PE 头偏移异常：{0}" -f $peOffset) }
-        # 跳过 PE 签名（4 字节）与 COFF 文件头（20 字节），定位 OptionalHeader.Subsystem（可选头偏移 0x44）
-        $fs.Position = $peOffset + 24 + 0x44
-        return [int]$br.ReadUInt16()
-    } finally {
-        $br.Dispose()
-        $fs.Dispose()
-    }
 }
 
 try {
